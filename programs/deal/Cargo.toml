@@ -1,0 +1,24 @@
+[package]
+name = "deal"
+version = "0.1.0"
+description = "Deal or No Deal against a banker program, played on a MagicBlock Ephemeral Rollup"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
+anchor-spl = { version = "1.2.2", features = ["token", "associated_token"] }
+ephemeral-rollups-sdk = { version = "=0.20.1", features = ["anchor", "vrf"] }

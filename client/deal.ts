@@ -54,6 +54,22 @@ const pda = (seeds: (Buffer | Uint8Array)[], program = PROGRAM_ID) =>
 export const vaultPda = () => pda([Buffer.from("vault")]);
 export const gamePda = (player: PublicKey) => pda([Buffer.from("game"), player.toBuffer()]);
 export const identityPda = () => pda([Buffer.from("identity")]);
+
+// The operator key signs every ER transaction. It is derived from the wallet's
+// signature over this message, so any browser rebuilds it with one popup.
+export const operatorMessage = (player: PublicKey) =>
+  new TextEncoder().encode(
+    [
+      "Deal or No Deal",
+      "Sign to create the session key for your game. This moves no funds.",
+      `program: ${PROGRAM_ID.toBase58()}`,
+      `game: ${gamePda(player).toBase58()}`,
+      `player: ${player.toBase58()}`,
+    ].join("\n"),
+  );
+
+// Ed25519 signatures are deterministic, so the same wallet gets the same key.
+export const operatorFromSignature = (signature: Uint8Array) => Keypair.fromSeed(sha256(signature));
 export const ata = (owner: PublicKey, mint: PublicKey) =>
   pda([owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), mint.toBuffer()], ASSOCIATED_TOKEN_PROGRAM_ID);
 

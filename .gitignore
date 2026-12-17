@@ -1,0 +1,8 @@
+Hackit/
+target/
+node_modules/
+dist/
+.anchor/
+test-ledger/
+*.keypair.json
+.env

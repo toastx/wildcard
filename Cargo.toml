@@ -1,5 +1,7 @@
 [workspace]
-members = ["programs/*"]
+members = ["programs/*", "tests-magicsvm"]
+# tests-magicsvm needs Rust >= 1.93 (agave 4.2 via magicsvm); run it with a newer toolchain.
+default-members = ["programs/deal"]
 resolver = "2"
 
 [profile.release]

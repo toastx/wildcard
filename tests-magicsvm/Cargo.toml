@@ -1,0 +1,22 @@
+[package]
+name = "deal-magicsvm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dev-dependencies]
+anchor-lang = "1.2.2"
+anchor-spl = "1.2.2"
+deal = { path = "../programs/deal", features = ["no-entrypoint"] }
+ephemeral-rollups-sdk = { version = "=0.20.1", features = ["anchor", "vrf"] }
+magicsvm = "0.3.1"
+solana-address = "2"
+solana-clock = "3"
+solana-instruction = { version = "3", features = ["bincode"] }
+solana-keypair = "3"
+solana-message = "4"
+solana-sdk-ids = "3"
+solana-signer = "3"
+solana-system-interface = { version = "3", features = ["bincode"] }
+solana-transaction = "4"
+solana-transaction-error = "3"

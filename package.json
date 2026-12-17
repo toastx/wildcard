@@ -1,0 +1,24 @@
+{
+  "name": "deal-or-no-deal",
+  "private": true,
+  "type": "module",
+  "workspaces": ["app"],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "check:client": "tsx scripts/check-client.ts",
+    "idl": "node scripts/idl.mjs",
+    "setup": "tsx scripts/setup.ts",
+    "e2e": "tsx scripts/e2e.ts"
+  },
+  "dependencies": {
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.20.1",
+    "@noble/hashes": "^1.8.0",
+    "@solana/spl-token": "^0.4.14",
+    "@solana/web3.js": "1.99.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

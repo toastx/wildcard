@@ -1,0 +1,118 @@
+use anchor_lang::prelude::*;
+
+use crate::constants::*;
+use crate::error::DealError;
+use crate::payout::Payout;
+use crate::seat::{Phase, Seat};
+
+/// Banker's offer as a percentage of the remaining average, keyed by boxes opened.
+pub fn offer_pct(opened: u8) -> Option<u64> {
+    match opened {
+        3 => Some(80),
+        5 => Some(90),
+        6 => Some(95),
+        _ => None,
+    }
+}
+
+/// Pure transitions. Instruction handlers only load accounts and call these.
+impl Seat {
+    /// Starts the round just bought. `buy` refuses a new round until the last
+    /// one is paid, so a matching count also means the last round is settled.
+    pub fn start(&mut self, player_box: u8, rounds_bought: u32) -> Result<()> {
+        require!(player_box < BOXES, DealError::InvalidBox);
+        require!(rounds_bought == self.round + 1, DealError::RoundNotBought);
+        self.round = rounds_bought;
+        self.player_box = player_box;
+        self.boxes = [HIDDEN; 8];
+        self.phase = Phase::Choose;
+        Ok(())
+    }
+
+    /// Revealed boxes other than the player's.
+    pub fn opened(&self) -> u8 {
+        (0..BOXES)
+            .filter(|&i| i != self.player_box && self.boxes[i as usize] != HIDDEN)
+            .count() as u8
+    }
+
+    /// Prize slots not yet revealed in any box.
+    pub fn remaining(&self) -> Vec<u8> {
+        (0..BOXES).filter(|s| !self.boxes.contains(s)).collect()
+    }
+
+    /// Current offer in cents, when the opened count earns one.
+    pub fn offer_cents(&self) -> Option<u64> {
+        let pct = offer_pct(self.opened())?;
+        let remaining = self.remaining();
+        let sum: u64 = remaining.iter().map(|&s| PRIZE_CENTS[s as usize]).sum();
+        Some(pct * sum / (100 * remaining.len() as u64))
+    }
+
+    pub fn open(&mut self, box_idx: u8) -> Result<()> {
+        match self.phase {
+            Phase::Choose | Phase::Revealing { .. } => {}
+            _ => return err!(DealError::WrongPhase),
+        }
+        require!(box_idx < BOXES, DealError::InvalidBox);
+        require!(
+            self.boxes[box_idx as usize] == HIDDEN,
+            DealError::BoxAlreadyOpen
+        );
+        let final_open = self.opened() == FINAL_OPENED;
+        let is_player_box = box_idx == self.player_box;
+        require!(final_open || !is_player_box, DealError::PlayerBoxLocked);
+        require!(!final_open || is_player_box, DealError::MustOpenPlayerBox);
+        self.phase = Phase::Revealing { box_idx };
+        Ok(())
+    }
+
+    /// VRF callback. `box_idx`, `opened` and `round` are the request's
+    /// `callback_args`; a callback that does not match the live request is stale.
+    pub fn reveal(
+        &mut self,
+        randomness: [u8; 32],
+        box_idx: u8,
+        opened: u8,
+        round: u32,
+    ) -> Result<()> {
+        require!(
+            self.phase == Phase::Revealing { box_idx }
+                && self.opened() == opened
+                && self.round == round,
+            DealError::StaleCallback
+        );
+        let remaining = self.remaining();
+        let rnd = u64::from_le_bytes(randomness[..8].try_into().unwrap());
+        let slot = remaining[(rnd % remaining.len() as u64) as usize];
+        self.boxes[box_idx as usize] = slot;
+        self.phase = if box_idx == self.player_box {
+            Phase::Won(Payout::Prize(slot))
+        } else if offer_pct(self.opened()).is_some() {
+            Phase::Offer
+        } else {
+            Phase::Choose
+        };
+        Ok(())
+    }
+
+    pub fn answer(&mut self, deal: bool) -> Result<()> {
+        require!(self.phase == Phase::Offer, DealError::WrongPhase);
+        self.phase = if deal {
+            let cents = self.offer_cents().ok_or(DealError::WrongPhase)?;
+            Phase::Won(Payout::Usdc(cents * USDC_PER_CENT))
+        } else {
+            Phase::Choose
+        };
+        Ok(())
+    }
+
+    /// Closes the round. Only a `Won` round settles, so it commits once.
+    pub fn settle(&mut self) -> Result<Payout> {
+        let Phase::Won(payout) = self.phase else {
+            return err!(DealError::WrongPhase);
+        };
+        self.phase = Phase::Settled(payout);
+        Ok(payout)
+    }
+}

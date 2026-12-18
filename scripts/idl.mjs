@@ -19,5 +19,7 @@ for (const [, json] of out.matchAll(/--- IDL begin event ---\r?\n([\s\S]*?)\r?\n
   idl.events.push(event);
   idl.types.push(...types.filter((t) => !idl.types.some((known) => known.name === t.name)));
 }
-writeFileSync("idl/deal.json", JSON.stringify(idl, null, 2) + "\n");
+// Type names carry their module path. Drop it, so moving a file keeps the IDL.
+const json = JSON.stringify(idl, null, 2).replace(/"deal::(?:\w+::)+(\w+)"/g, '"deal::$1"');
+writeFileSync("idl/deal.json", json + "\n");
 console.log(`wrote idl/deal.json (${idl.instructions.length} instructions)`);

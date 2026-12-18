@@ -255,13 +255,22 @@ function Table() {
       setLedger(await deal.fetchLedger(base, player!));
     });
 
-  const forced = seat && deal.forcedBox(seat);
+  const swap = seat && deal.swapBox(seat);
   const canOpen = (i: number) =>
     stage === "play" &&
     operator !== undefined &&
     phase?.kind === "Choose" &&
+    swap === undefined &&
     seat!.boxes[i] === deal.HIDDEN &&
-    (forced === undefined ? i !== seat!.playerBox : i === forced);
+    i !== seat!.playerBox;
+
+  /** The win, and after a final box, what the box left behind held. */
+  function result(payout: deal.Payout) {
+    const won = `You won ${payoutLabel(payout)}.`;
+    if (payout.kind === "Usdc") return won;
+    const [other] = deal.remaining(seat!);
+    return `${won} The other box held ${deal.PRIZE_NAMES[other]} (worth ${usd(deal.PRIZE_CENTS[other])}).`;
+  }
 
   function boxLabel(i: number) {
     const slot = seat?.boxes[i];
@@ -274,20 +283,20 @@ function Table() {
     if (!player) return "Connect a wallet to play.";
     if (stage === "loading") return "Finding your seat...";
     if (choosing) {
-      const last = stage === "buy" && phase?.kind === "Settled" ? `You won ${payoutLabel(phase.payout)}. ` : "";
+      const last = stage === "buy" && phase?.kind === "Settled" ? `${result(phase.payout)} ` : "";
       return last + (pick === undefined ? "Pick your box." : `Box #${pick + 1} is yours. Start when ready.`);
     }
     if (!operator) return "Your round is still open. Unlock it on this device to continue.";
     switch (phase?.kind) {
       case "Choose":
-        return forced === undefined ? "Open a box." : "Six boxes open. Open your own box.";
+        return swap === undefined ? "Open a box." : "Two boxes left. Keep yours or swap it?";
       case "Revealing":
         return `Drawing box #${phase.boxIdx + 1} with VRF...`;
       case "Offer":
         return "The banker is calling.";
       case "Won":
       case "Settled":
-        return `You won ${payoutLabel(phase.payout)}. Sending it to your wallet...`;
+        return `${result(phase.payout)} Sending it to your wallet...`;
       default:
         return "";
     }
@@ -344,6 +353,16 @@ function Table() {
             <button className="action" onClick={() => run("", async () => void (await unlock()))}>
               Unlock
             </button>
+          )}
+          {stage === "play" && operator && seat && swap !== undefined && (
+            <>
+              <button className="action" onClick={() => open(seat.playerBox)}>
+                Open my box #{seat.playerBox + 1}
+              </button>
+              <button className="action secondary" onClick={() => open(swap)}>
+                Swap for box #{swap + 1}
+              </button>
+            </>
           )}
           {stage === "play" && operator && phase?.kind === "Revealing" && now - requestedAt > RETRY_AFTER_MS && (
             <button className="action secondary" onClick={() => open(phase.boxIdx)}>

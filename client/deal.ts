@@ -297,8 +297,11 @@ export function offerCents(g: Seat): number | undefined {
   return Math.floor((pct * sum) / (100 * rest.length));
 }
 
-/** Which box the next open must target, or undefined when the player picks. */
-export const forcedBox = (g: Seat) => (opened(g) === FINAL_OPENED ? g.playerBox : undefined);
+/** The box the player may swap theirs for, once only two are left to choose from. */
+export const swapBox = (g: Seat) =>
+  g.phase.kind === "Choose" && opened(g) === FINAL_OPENED
+    ? g.boxes.findIndex((s, i) => s === HIDDEN && i !== g.playerBox)
+    : undefined;
 
 /** Profit over every paid round, in cents. */
 export const pnlCents = (l: Ledger) => l.wonCents - ENTRY_CENTS * l.roundsPaid;

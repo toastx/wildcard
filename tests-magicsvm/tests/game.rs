@@ -511,6 +511,7 @@ fn deal_pays_usdc_without_a_player_signature() {
 
 /// No deal to the end pays the prize. The escrow pays for the new token
 /// account, and the next buy refills it. A second win of the same asset is free.
+/// Round 1 keeps the player's box and round 2 swaps it for the last one.
 #[test]
 fn no_deal_pays_the_prize_and_the_escrow_opens_its_token_account() {
     let Some(mut w) = World::boot() else { return };
@@ -518,7 +519,7 @@ fn no_deal_pays_the_prize_and_the_escrow_opens_its_token_account() {
     let player_kp = w.new_player();
     let operator_kp = Keypair::new();
     let (player, operator) = (key(&player_kp), key(&operator_kp));
-    let slot = 6u8; // slots 0..=5 go to boxes 1..=6; the player's box draws remaining[0]
+    let slot = 6u8; // slots 0..=5 go to boxes 1..=6; the final box draws remaining[0]
     let token_account = ata(player, w.prizes[slot as usize]);
     let account_rent = w.svm.base().minimum_balance_for_rent_exemption(165);
 
@@ -534,10 +535,13 @@ fn no_deal_pays_the_prize_and_the_escrow_opens_its_token_account() {
                 w.ok(Ephemeral, &[&operator_kp], &[World::answer_ix(operator, player, false)]);
             }
         }
-        // After six opens a non-player box is refused; the player's box ends the round.
-        let refused = w.send(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, 7)]);
+        // Either of the last two boxes ends the round, but the choice is final.
+        let (chosen, other) = if round == 1 { (0, 7) } else { (7, 0) };
+        w.ok(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, chosen)]);
+        let refused = w.send(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, other)]);
         assert_eq!(custom(refused), ERROR_BASE + 3);
-        w.open(&operator_kp, player, 0);
+        assert_eq!(w.fulfill(), vec![None]);
+        assert_eq!(w.seat(Ephemeral, player).player_box, chosen);
         assert_eq!(w.seat(Ephemeral, player).phase, Phase::Won(Payout::Prize(slot)));
 
         w.settle(&operator_kp, player);

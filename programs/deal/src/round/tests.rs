@@ -142,8 +142,7 @@ fn transition_table() {
     assert_eq!((g.opened(), g.phase), (6, Phase::Offer));
     g.answer(false).unwrap();
 
-    // Final open must be the player's box, and it settles to its prize.
-    assert_eq!(g.open(7).unwrap_err(), DealError::MustOpenPlayerBox.into());
+    // The player's box settles to its prize.
     let slot = open_reveal(&mut g, 4, 1);
     assert_eq!(g.phase, Phase::Won(Payout::Prize(slot)));
     assert_eq!(g.open(7).unwrap_err(), DealError::WrongPhase.into());
@@ -167,6 +166,28 @@ fn player_box_is_locked_until_six_opens() {
     }
     assert_eq!(g.opened(), 6);
     g.open(2).unwrap();
+}
+
+#[test]
+fn final_box_can_be_swapped_until_it_is_requested() {
+    let mut last_two = game(2);
+    last_two.boxes = [0, 1, HIDDEN, 2, 3, 4, 5, HIDDEN];
+    for (kept, other) in [(2u8, 7u8), (7, 2)] {
+        let mut g = last_two.clone();
+        assert_eq!(g.open(0).unwrap_err(), DealError::BoxAlreadyOpen.into());
+        g.open(kept).unwrap();
+        assert_eq!((g.player_box, g.opened()), (kept, 6));
+        // A retry keeps the box; changing it would be a second draw.
+        g.open(kept).unwrap();
+        assert_eq!(g.open(other).unwrap_err(), DealError::FinalBoxChosen.into());
+        g.reveal(rnd(0), kept, 6, g.round).unwrap();
+        assert_eq!(g.phase, Phase::Won(Payout::Prize(6)));
+        assert_eq!(
+            (g.boxes[kept as usize], g.boxes[other as usize]),
+            (6, HIDDEN)
+        );
+        assert_eq!(g.remaining(), vec![7], "what the other box held");
+    }
 }
 
 #[test]
@@ -219,14 +240,15 @@ impl Rng {
     }
 }
 
-/// Plays one game, taking a deal at the offer after `deal_at` opens if given.
+/// Plays one game, taking a deal at the offer after `deal_at` opens if given,
+/// and swapping the final box half the time.
 /// Returns the payout in cents.
 fn play(rng: &mut Rng, deal_at: Option<u8>) -> u64 {
     let mut g = game((rng.next() % 8) as u8);
     loop {
         match g.phase {
             Phase::Choose => {
-                let b = if g.opened() == FINAL_OPENED {
+                let b = if g.opened() == FINAL_OPENED && rng.next() % 2 == 0 {
                     g.player_box
                 } else {
                     (0..BOXES)

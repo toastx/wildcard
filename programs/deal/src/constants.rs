@@ -6,11 +6,7 @@ pub const ENTRY_CENTS: u64 = 500;
 pub const USDC_PER_CENT: u64 = 10_000;
 pub const HIDDEN: u8 = u8::MAX;
 pub const BOXES: u8 = 8;
-/// Opens after which the player sees the last offer and may then open their own box.
 pub const FINAL_OPENED: u8 = 6;
-
-/// The seat commits once per round. Commits 1 to 25 of a delegation carry no
-/// commit fee, so round 25, 50, ... also undelegates and the next buy delegates again.
 pub const ROUNDS_PER_DELEGATION: u32 = 25;
 pub const PAY_OUT_COMPUTE_UNITS: u32 = 200_000;
 /// MagicBlock's action fee per settle: 50,000 micro-lamports per requested CU.

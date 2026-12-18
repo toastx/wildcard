@@ -1,5 +1,5 @@
 // Devnet end-to-end: a round taking the first offer, then one with no deal to
-// the end, on one seat against the real router, ER and ephemeral VRF oracle.
+// the end and a swapped box, on one seat against the real router, ER and ephemeral VRF oracle.
 // Checks that winnings arrive without a player signature, and prints what the
 // player paid in SOL and how long the ER and the payout took to catch up.
 // Run `npm run setup` first.
@@ -59,11 +59,13 @@ async function playOnce(takeDeal: boolean) {
     const phase = g.phase;
     if (phase.kind === "Won") {
       payout = phase.payout;
+      assert.equal(g.playerBox === playerBox, takeDeal, "no deal to the end swaps the box");
     } else if (phase.kind === "Offer") {
       console.log(`  offer ${deal.offerCents(g)}c after ${deal.opened(g)} opens: ${takeDeal ? "deal" : "no deal"}`);
       await deal.send(er, operator, [deal.answer(operator.publicKey, player.publicKey, takeDeal)]);
     } else if (phase.kind === "Choose") {
-      const next = deal.forcedBox(g) ?? g.boxes.findIndex((s, i) => s === deal.HIDDEN && i !== g.playerBox);
+      // With two boxes left this opens the other one, which swaps.
+      const next = g.boxes.findIndex((s, i) => s === deal.HIDDEN && i !== g.playerBox);
       await deal.send(er, operator, [deal.openBox(operator.publicKey, player.publicKey, next)]);
       [pending, requestedAt] = [next, Date.now()];
     } else if (Date.now() - requestedAt > VRF_RETRY_MS && pending !== undefined) {

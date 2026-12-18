@@ -17,7 +17,6 @@ use {
     ephemeral_rollups_sdk::{
         anchor::{DelegationProgram, MagicProgram},
         consts::MAGIC_CONTEXT_ID,
-        instruction_builder::top_up_ephemeral_balance,
         pda::{
             delegate_buffer_pda_from_delegated_account_and_owner_program,
             delegation_metadata_pda_from_delegated_account,
@@ -294,7 +293,9 @@ impl World {
         let rent = |n| self.svm.base().minimum_balance_for_rent_exemption(n);
         let shortfall = (rent(0) + rent(165)).saturating_sub(self.lamports(Base, escrow_pda(player)));
         if shortfall > 0 {
-            ixs.push(top_up_ephemeral_balance(player, seat, Some(shortfall), Some(ESCROW_INDEX)));
+            // The escrow is a system account, so a plain transfer funds it. The
+            // Delegation Program's top-up would add the escrow's rent again.
+            ixs.push(system_instruction::transfer(&addr(player), &addr(escrow_pda(player)), shortfall));
         }
         ixs
     }
@@ -451,6 +452,10 @@ fn deal_pays_usdc_without_a_player_signature() {
     assert_eq!(on_base.owner, addr(DelegationProgram::id()), "seat is delegated");
     let rent = w.svm.base().minimum_balance_for_rent_exemption(96);
     assert_eq!(on_base.lamports, rent + SEAT_FEE_LAMPORTS);
+    let escrow = w.svm.get_account_for(Base, &addr(escrow_pda(player))).unwrap();
+    assert_eq!(escrow.owner, addr(system_program::ID));
+    let rent = |n| w.svm.base().minimum_balance_for_rent_exemption(n);
+    assert_eq!(escrow.lamports, rent(0) + rent(165), "one token account above the escrow's rent");
 
     let buy = w.buy_ix(player);
     assert_eq!(custom(w.send(Base, &[&player_kp], &[buy])), ROUND_IN_PROGRESS);

@@ -5,8 +5,10 @@ import { WalletModalProvider, WalletMultiButton } from "@solana/wallet-adapter-r
 import "@solana/wallet-adapter-react-ui/styles.css";
 import * as deal from "../../client/deal.ts";
 
-/** Offer a re-request once a VRF callback is this late (spec: timeout retry). */
+/** Offer a re-request once a VRF callback is this late. */
 const RETRY_AFTER_MS = 20_000;
+/** Offer a manual claim once an automatic payout is this late. */
+const COLLECT_AFTER_MS = 30_000;
 
 export default function App() {
   return (
@@ -20,48 +22,59 @@ export default function App() {
   );
 }
 
-// The operator is a burner key per game, kept in localStorage. It signs every
-// ER transaction, so nothing between start and claim opens the wallet.
-const operatorStorageKey = (game: PublicKey) => `deal.operator.${game.toBase58()}`;
-const loadOperator = (game: PublicKey) => {
-  const secret = localStorage.getItem(operatorStorageKey(game));
+// The operator key signs every ER transaction, so play opens no wallet popups.
+// It comes from a wallet signature: localStorage only saves signing again, and
+// any other device gets the same key from the same wallet.
+const operatorStorageKey = (player: PublicKey) => `deal.operator.${deal.seatPda(player).toBase58()}`;
+const loadOperator = (player: PublicKey) => {
+  const secret = localStorage.getItem(operatorStorageKey(player));
   return secret ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret))) : undefined;
 };
-const createOperator = (game: PublicKey) => {
-  const operator = Keypair.generate();
-  localStorage.setItem(operatorStorageKey(game), JSON.stringify([...operator.secretKey]));
-  return operator;
-};
 
-const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const usd = (cents: number) => `${cents < 0 ? "-" : ""}$${(Math.abs(cents) / 100).toFixed(2)}`;
 const payoutLabel = (p: deal.Payout) =>
-  p.kind === "Usdc"
-    ? `${usd(Number(p.amount / deal.USDC_PER_CENT))} USDC`
-    : `${deal.PRIZE_NAMES[p.slot]} (worth ${usd(deal.PRIZE_CENTS[p.slot])})`;
-
-/** Where the player's Game account lives right now. */
-type Location = { at: "loading" } | { at: "none" } | { at: "base" } | { at: "er"; er: Connection };
+  p.kind === "Usdc" ? `${usd(deal.payoutCents(p))} USDC` : `${deal.PRIZE_NAMES[p.slot]} (worth ${usd(deal.payoutCents(p))})`;
 
 function Table() {
   const { connection: base } = useConnection();
   const wallet = useWallet();
   const player = wallet.publicKey;
+  const playerKey = player?.toBase58();
   const router = useMemo(() => deal.router(), []);
 
-  const [location, setLocation] = useState<Location>({ at: "loading" });
-  const [game, setGame] = useState<deal.Game>();
   const [vault, setVault] = useState<deal.Vault>();
   const [vaultUsdc, setVaultUsdc] = useState<string>();
+  const [loaded, setLoaded] = useState(false);
+  const [seat, setSeat] = useState<deal.Seat>();
+  const [ledger, setLedger] = useState<deal.Ledger>();
+  /** The rollup holding the seat, while it is delegated. */
+  const [er, setEr] = useState<Connection>();
+  const [savedOperator, setOperator] = useState<Keypair>();
+  const [rounds, setRounds] = useState<deal.PaidRound[]>([]);
   const [pick, setPick] = useState<number>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
   const [requestedAt, setRequestedAt] = useState(0);
+  const [payingSince, setPayingSince] = useState(0);
+  const [settleFailed, setSettleFailed] = useState(false);
   const [now, setNow] = useState(Date.now());
   const busy = useRef(false);
 
-  const gamePda = player && deal.gamePda(player);
-  const operator = useMemo(() => gamePda && loadOperator(gamePda), [gamePda?.toBase58(), location.at]);
+  const bought = ledger?.roundsBought ?? 0;
+  const paid = ledger?.roundsPaid ?? 0;
+  const phase = seat?.phase;
+  // A saved key only counts if it is the one this seat accepts.
+  const operator = savedOperator && (!seat || seat.operator.equals(savedOperator.publicKey)) ? savedOperator : undefined;
+  const stage = !loaded
+    ? "loading"
+    : bought === paid
+      ? "buy"
+      : bought === (seat?.round ?? 0) + 1
+        ? "start"
+        : phase?.kind === "Settled"
+          ? "paying"
+          : "play";
+  const choosing = stage === "buy" || stage === "start";
 
   // Vault and its USDC balance, for setup and the odds panel.
   useEffect(() => {
@@ -70,54 +83,85 @@ function Table() {
       const balance = await base.getTokenAccountBalance(deal.ata(deal.vaultPda(), v.usdcMint));
       setVaultUsdc(balance.value.uiAmountString);
     }, (e) => setError(String(e)));
-  }, [base, refresh]);
+  }, [base, paid]);
 
-  // Find the game: absent, on base, or delegated to the ER the router names.
+  // Find the player's seat: none, on base, or delegated to the ER the router names.
   useEffect(() => {
-    if (!player || !gamePda) return;
+    setLoaded(false);
+    setSeat(undefined);
+    setLedger(undefined);
+    setEr(undefined);
+    setPick(undefined);
+    if (!player) return;
+    setOperator(loadOperator(player));
     let live = true;
     (async () => {
-      const info = await base.getAccountInfo(gamePda);
+      const [info, l] = await Promise.all([base.getAccountInfo(deal.seatPda(player)), deal.fetchLedger(base, player)]);
+      let rollup: Connection | undefined;
+      let s = info ? deal.decodeSeat(info.data) : undefined;
+      if (info && !info.owner.equals(deal.PROGRAM_ID)) {
+        rollup = await findRollup(player);
+        s = (await deal.fetchSeat(rollup, player)) ?? s;
+      }
       if (!live) return;
-      if (!info) {
-        setGame(undefined);
-        return setLocation({ at: "none" });
-      }
-      if (info.owner.equals(deal.PROGRAM_ID)) {
-        setGame(deal.decodeGame(info.data));
-        return setLocation({ at: "base" });
-      }
-      setStatus("Finding your rollup...");
-      const fqdn = await deal.waitFor("the rollup", () => deal.erEndpoint(router, gamePda));
-      if (live) setLocation({ at: "er", er: deal.erConnection(fqdn) });
-      setStatus("");
-    })().catch((e) => setError(String(e)));
+      setSeat(s);
+      setLedger(l);
+      setEr(rollup);
+      setLoaded(true);
+    })().catch((e) => live && setError(String(e)));
     return () => {
       live = false;
     };
-  }, [player?.toBase58(), base, router, refresh]);
+  }, [playerKey, base, router]);
 
-  // Live Game state from the ER.
+  // Live seat state from the ER.
   useEffect(() => {
-    if (location.at !== "er" || !player || !gamePda) return;
-    const { er } = location;
-    deal.fetchGame(er, player).then((g) => g && setGame(g));
+    if (!er || !player) return;
     const id = er.onAccountChange(
-      gamePda,
+      deal.seatPda(player),
       (info) => {
-        if (info.owner.equals(deal.PROGRAM_ID)) setGame(deal.decodeGame(info.data));
+        if (info.owner.equals(deal.PROGRAM_ID)) setSeat(deal.decodeSeat(info.data));
       },
       { commitment: "confirmed" },
     );
     return () => void er.removeAccountChangeListener(id);
-  }, [location]);
+  }, [er, playerKey]);
+
+  // A finished round settles itself; the payout rides on that commit.
+  useEffect(() => {
+    if (stage === "play" && phase?.kind === "Won" && operator && er && vault) void settle();
+  }, [stage, phase?.kind, seat?.round, operator?.publicKey.toBase58(), er, vault]);
+
+  // Watch base for the payout.
+  useEffect(() => {
+    if (stage !== "paying" || !player) return;
+    setPayingSince(Date.now());
+    const id = setInterval(() => {
+      setNow(Date.now());
+      deal.fetchLedger(base, player).then((l) => l && setLedger(l), () => {});
+    }, 2000);
+    return () => {
+      clearInterval(id);
+      setPayingSince(0);
+    };
+  }, [stage, playerKey, base]);
+
+  useEffect(() => {
+    setRounds([]);
+    if (!player || paid === 0) return;
+    let live = true;
+    deal.recentRounds(base, player).then((r) => live && setRounds(r), () => {});
+    return () => {
+      live = false;
+    };
+  }, [playerKey, paid, base]);
 
   // Clock for the VRF retry button.
   useEffect(() => {
-    if (game?.phase.kind !== "Revealing") return;
+    if (phase?.kind !== "Revealing") return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [game?.phase.kind]);
+  }, [phase?.kind]);
 
   async function run(label: string, action: () => Promise<void>) {
     if (busy.current) return;
@@ -126,16 +170,18 @@ function Table() {
     setStatus(label);
     try {
       await action();
-      setStatus("");
     } catch (e) {
-      setStatus("");
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      setStatus("");
       busy.current = false;
     }
   }
 
-  /** Base transaction signed by the wallet: start and claim only. */
+  const findRollup = async (owner: PublicKey) =>
+    deal.erConnection(await deal.waitFor("the rollup", () => deal.erEndpoint(router, deal.seatPda(owner))));
+
+  /** Base transaction signed by the wallet: buying a round, or collecting. */
   async function sendWithWallet(...ixs: TransactionInstruction[]) {
     const latest = await base.getLatestBlockhash();
     const tx = new Transaction({ feePayer: player!, ...latest }).add(...ixs);
@@ -146,21 +192,42 @@ function Table() {
 
   /** ER transaction signed and paid by the zero-lamport operator. */
   async function sendOnEr(ix: TransactionInstruction) {
-    if (location.at !== "er" || !operator) throw new Error("no rollup session for this game");
-    await deal.send(location.er, operator, [ix]);
+    if (!er || !operator) throw new Error("not connected to your seat");
+    await deal.send(er, operator, [ix]);
   }
 
-  const start = () =>
-    run("Starting: approve 5 USDC in your wallet...", async () => {
-      const op = createOperator(gamePda!);
-      const validator = await deal.closestValidator(router);
-      // start_game and delegate_game share one transaction, one popup.
-      await sendWithWallet(
-        deal.startGame(player!, vault!.usdcMint, op.publicKey, pick!),
-        deal.delegateGame(player!, validator),
-      );
+  /** The operator key, from this browser or from a free wallet signature. */
+  async function unlock(): Promise<Keypair> {
+    if (operator) return operator;
+    if (!wallet.signMessage) throw new Error("This wallet cannot sign messages, which the game needs.");
+    setStatus("Sign the message in your wallet. It is free.");
+    const key = deal.operatorFromSignature(await wallet.signMessage(deal.operatorMessage(player!)));
+    if (seat && !seat.operator.equals(key.publicKey)) {
+      throw new Error("Your wallet signed differently than when this seat was opened, so it cannot unlock it.");
+    }
+    localStorage.setItem(operatorStorageKey(player!), JSON.stringify([...key.secretKey]));
+    setOperator(key);
+    return key;
+  }
+
+  /** Buys a round if none is waiting, then starts it with the picked box. */
+  const play = () =>
+    run("", async () => {
+      const key = await unlock();
+      if (stage === "buy") {
+        setStatus("Approve 5 USDC in your wallet...");
+        await sendWithWallet(...(await deal.buyRoundIxs(base, player!, key.publicKey, vault!)));
+        setLedger(await deal.fetchLedger(base, player!));
+      } else if (!er) {
+        setStatus("Approve delegating your seat...");
+        await sendWithWallet(deal.delegateSeat(player!));
+      }
+      setStatus("Starting your round...");
+      const rollup = await findRollup(player!);
+      await deal.startBoughtRound(rollup, key, player!, pick!);
+      setSeat(await deal.fetchSeat(rollup, player!));
+      setEr(rollup);
       setPick(undefined);
-      setRefresh((n) => n + 1);
     });
 
   const open = (boxIdx: number) =>
@@ -172,37 +239,45 @@ function Table() {
   const answer = (takeDeal: boolean) =>
     run(takeDeal ? "Deal!" : "No deal.", () => sendOnEr(deal.answer(operator!.publicKey, player!, takeDeal)));
 
-  const finishAndClaim = (payout: deal.Payout) =>
-    run("Settling on Solana...", async () => {
-      if (location.at === "er") {
-        await sendOnEr(deal.finish(operator!.publicKey, player!));
-        await deal.waitFor("settlement", async () =>
-          (await base.getAccountInfo(gamePda!))?.owner.equals(deal.PROGRAM_ID) || undefined,
-        );
-      }
-      setStatus("Claim: approve in your wallet...");
+  async function settle() {
+    setSettleFailed(false);
+    try {
+      await sendOnEr(deal.settle(operator!.publicKey, player!, vault!.validator));
+    } catch (e) {
+      setSettleFailed(true);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const collect = (payout: deal.Payout) =>
+    run("Approve collecting in your wallet...", async () => {
       await sendWithWallet(deal.claim(player!, deal.payoutMint(payout, vault!)));
-      localStorage.removeItem(operatorStorageKey(gamePda!));
-      setRefresh((n) => n + 1);
+      setLedger(await deal.fetchLedger(base, player!));
     });
 
-  const phase = game?.phase;
-  const forced = game && deal.forcedBox(game);
+  const forced = seat && deal.forcedBox(seat);
   const canOpen = (i: number) =>
-    phase?.kind === "Choose" && game!.boxes[i] === deal.HIDDEN && (forced === undefined ? i !== game!.playerBox : i === forced);
+    stage === "play" &&
+    operator !== undefined &&
+    phase?.kind === "Choose" &&
+    seat!.boxes[i] === deal.HIDDEN &&
+    (forced === undefined ? i !== seat!.playerBox : i === forced);
 
   function boxLabel(i: number) {
-    const slot = game?.boxes[i];
+    const slot = seat?.boxes[i];
     if (slot !== undefined && slot !== deal.HIDDEN) return `${deal.PRIZE_NAMES[slot]} ${usd(deal.PRIZE_CENTS[slot])}`;
     if (phase?.kind === "Revealing" && phase.boxIdx === i) return "drawing...";
-    return game?.playerBox === i ? `#${i + 1} yours` : `#${i + 1}`;
+    return seat?.playerBox === i ? `#${i + 1} yours` : `#${i + 1}`;
   }
 
   function prompt() {
     if (!player) return "Connect a wallet to play.";
-    if (location.at === "loading") return "Loading...";
-    if (location.at === "none") return pick === undefined ? "Pick your box." : `Box #${pick + 1} is yours. Start when ready.`;
-    if (location.at === "er" && !operator) return "This game's session key is in another browser. Resume it there.";
+    if (stage === "loading") return "Finding your seat...";
+    if (choosing) {
+      const last = stage === "buy" && phase?.kind === "Settled" ? `You won ${payoutLabel(phase.payout)}. ` : "";
+      return last + (pick === undefined ? "Pick your box." : `Box #${pick + 1} is yours. Start when ready.`);
+    }
+    if (!operator) return "Your round is still open. Unlock it on this device to continue.";
     switch (phase?.kind) {
       case "Choose":
         return forced === undefined ? "Open a box." : "Six boxes open. Open your own box.";
@@ -210,12 +285,20 @@ function Table() {
         return `Drawing box #${phase.boxIdx + 1} with VRF...`;
       case "Offer":
         return "The banker is calling.";
+      case "Won":
       case "Settled":
-        return `You won ${payoutLabel(phase.payout)}.`;
+        return `You won ${payoutLabel(phase.payout)}. Sending it to your wallet...`;
       default:
         return "";
     }
   }
+
+  /** What this buy costs in SOL beyond the transaction fee, when it is notable. */
+  const seatCost = !seat
+    ? "Your first round also opens your seat: about 0.0054 SOL, once."
+    : seat.round > 0 && seat.round % deal.ROUNDS_PER_DELEGATION === 0
+      ? `This round also renews your seat for ${deal.ROUNDS_PER_DELEGATION} rounds: about 0.0034 SOL.`
+      : "";
 
   return (
     <main>
@@ -227,13 +310,12 @@ function Table() {
       <section style={{ display: "grid", gap: 16, alignContent: "start" }}>
         <div className="boxes">
           {[...Array(deal.BOXES).keys()].map((i) => {
-            const revealed = game !== undefined && game.boxes[i] !== deal.HIDDEN;
-            const choosing = location.at === "none";
+            const inRound = !choosing && seat !== undefined;
             const classes = [
               "box",
-              (choosing ? pick === i : game?.playerBox === i) && "mine",
-              revealed && "open",
-              phase?.kind === "Revealing" && phase.boxIdx === i && "drawing",
+              (choosing ? pick === i : inRound && seat.playerBox === i) && "mine",
+              inRound && seat.boxes[i] !== deal.HIDDEN && "open",
+              inRound && phase?.kind === "Revealing" && phase.boxIdx === i && "drawing",
             ];
             return (
               <button
@@ -242,7 +324,7 @@ function Table() {
                 disabled={choosing ? !player : !canOpen(i)}
                 onClick={() => (choosing ? setPick(i) : open(i))}
               >
-                {choosing ? `#${i + 1}` : boxLabel(i)}
+                {inRound ? boxLabel(i) : `#${i + 1}`}
               </button>
             );
           })}
@@ -251,33 +333,46 @@ function Table() {
         <div className="status">{status || prompt()}</div>
         {error && <div className="status error">{error}</div>}
 
-        <div style={{ display: "flex", gap: 10 }}>
-          {location.at === "none" && player && (
-            <button className="action" disabled={pick === undefined || !vault} onClick={start}>
-              Start: pay {usd(deal.ENTRY_CENTS)} USDC
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {choosing && player && (
+            <button className="action" disabled={pick === undefined || !vault} onClick={play}>
+              {stage === "buy" ? `Play: pay ${usd(deal.ENTRY_CENTS)} USDC` : "Start the round you bought"}
             </button>
           )}
-          {phase?.kind === "Revealing" && now - requestedAt > RETRY_AFTER_MS && (
+          {stage === "buy" && <span className="status">{seatCost}</span>}
+          {stage === "play" && !operator && (
+            <button className="action" onClick={() => run("", async () => void (await unlock()))}>
+              Unlock
+            </button>
+          )}
+          {stage === "play" && operator && phase?.kind === "Revealing" && now - requestedAt > RETRY_AFTER_MS && (
             <button className="action secondary" onClick={() => open(phase.boxIdx)}>
               No randomness yet: retry
             </button>
           )}
-          {phase?.kind === "Settled" && (location.at === "base" || operator) && (
-            <button className="action" onClick={() => finishAndClaim(phase.payout)}>
-              {location.at === "er" ? "Settle and claim" : "Claim"}
+          {stage === "play" && phase?.kind === "Won" && settleFailed && (
+            <button className="action" onClick={() => void settle()}>
+              Send my winnings
+            </button>
+          )}
+          {stage === "paying" && phase?.kind === "Settled" && payingSince > 0 && now - payingSince > COLLECT_AFTER_MS && (
+            <button className="action" onClick={() => collect(phase.payout)}>
+              Not here yet: collect it
             </button>
           )}
         </div>
+
+        {ledger && <History ledger={ledger} rounds={rounds} />}
       </section>
 
-      <OddsPanel game={game} vaultUsdc={vaultUsdc} />
+      <OddsPanel seat={choosing ? undefined : seat} vaultUsdc={vaultUsdc} />
 
-      {phase?.kind === "Offer" && game && (
+      {stage === "play" && operator && phase?.kind === "Offer" && seat && (
         <div className="modal">
           <div>
             <div>The banker offers</div>
-            <div className="offer">{usd(deal.offerCents(game)!)}</div>
-            <div>{deal.offerPct(deal.opened(game))}% of the remaining average</div>
+            <div className="offer">{usd(deal.offerCents(seat)!)}</div>
+            <div>{deal.offerPct(deal.opened(seat))}% of the remaining average</div>
             <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
               <button className="action" onClick={() => answer(true)}>
                 Deal
@@ -293,12 +388,34 @@ function Table() {
   );
 }
 
+function History({ ledger, rounds }: { ledger: deal.Ledger; rounds: deal.PaidRound[] }) {
+  return (
+    <div className="panel">
+      <h3 style={{ marginTop: 0 }}>
+        Your rounds: {ledger.roundsPaid}, profit {usd(deal.pnlCents(ledger))}
+      </h3>
+      <table>
+        <tbody>
+          {rounds.map((r) => (
+            <tr key={r.signature}>
+              <td>#{r.round}</td>
+              <td>{r.payout.kind === "Usdc" ? "Deal" : "No deal"}</td>
+              <td>{payoutLabel(r.payout)}</td>
+              <td>{usd(deal.payoutCents(r.payout) - deal.ENTRY_CENTS)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Mirrors the program's offer formula for display only. */
-function OddsPanel({ game, vaultUsdc }: { game?: deal.Game; vaultUsdc?: string }) {
-  const remaining = game ? deal.remaining(game) : [...Array(deal.BOXES).keys()];
+function OddsPanel({ seat, vaultUsdc }: { seat?: deal.Seat; vaultUsdc?: string }) {
+  const remaining = seat ? deal.remaining(seat) : [...Array(deal.BOXES).keys()];
   const sum = remaining.reduce((a, s) => a + deal.PRIZE_CENTS[s], 0);
   const avg = sum / remaining.length;
-  const opened = game ? deal.opened(game) : 0;
+  const opened = seat ? deal.opened(seat) : 0;
   const nextOfferAt = [3, 5, 6].find((n) => n >= opened);
   const pct = nextOfferAt !== undefined ? deal.offerPct(nextOfferAt)! : undefined;
   return (

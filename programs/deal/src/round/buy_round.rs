@@ -41,7 +41,7 @@ impl<'info> BuyRound<'info> {
                     authority: self.player.to_account_info(),
                 },
             ),
-            ENTRY_CENTS * USDC_PER_CENT,
+            ENTRY_CENTS * UNITS_PER_CENT,
         )
     }
 }

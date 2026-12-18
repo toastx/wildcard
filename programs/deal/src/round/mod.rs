@@ -2,6 +2,7 @@
 
 mod answer;
 mod buy_round;
+mod draw;
 mod open_box;
 mod reveal;
 mod rules;

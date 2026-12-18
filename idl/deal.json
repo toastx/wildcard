@@ -42,19 +42,10 @@
           "type": "pubkey"
         },
         {
-          "name": "prize_mints",
+          "name": "asset_mints",
           "type": {
             "array": [
               "pubkey",
-              8
-            ]
-          }
-        },
-        {
-          "name": "prize_amounts",
-          "type": {
-            "array": [
-              "u64",
               8
             ]
           }
@@ -204,6 +195,7 @@
       "accounts": [
         {
           "name": "operator",
+          "writable": true,
           "signer": true
         },
         {
@@ -212,12 +204,70 @@
         },
         {
           "name": "ledger"
+        },
+        {
+          "name": "oracle_queue",
+          "writable": true
+        },
+        {
+          "name": "program_identity"
+        },
+        {
+          "name": "vrf_program"
+        },
+        {
+          "name": "slot_hashes"
+        },
+        {
+          "name": "system_program"
         }
       ],
       "args": [
         {
           "name": "player_box",
           "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "shuffle",
+      "discriminator": [
+        179,
+        228,
+        145,
+        133,
+        78,
+        16,
+        250,
+        235
+      ],
+      "accounts": [
+        {
+          "name": "vrf_program_identity",
+          "docs": [
+            "Scoped VRF identity PDA, bound to this program. Its presence as a signer proves",
+            "the callback was issued by the VRF program for this program."
+          ],
+          "signer": true
+        },
+        {
+          "name": "seat",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "randomness",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "round",
+          "type": "u32"
         }
       ]
     },
@@ -654,6 +704,9 @@
             "name": "Idle"
           },
           {
+            "name": "Shuffling"
+          },
+          {
             "name": "Choose"
           },
           {
@@ -734,6 +787,18 @@
             }
           },
           {
+            "name": "board",
+            "docs": [
+              "Asset carried by prize slot i this round, or `HIDDEN` until it is drawn."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
             "name": "phase",
             "type": {
               "defined": {
@@ -769,22 +834,13 @@
             "type": "pubkey"
           },
           {
-            "name": "prize_mints",
+            "name": "asset_mints",
             "docs": [
-              "Slot i pays `prize_amounts[i]` of `prize_mints[i]`."
+              "The eight prize assets. Each round's board decides which value each carries."
             ],
             "type": {
               "array": [
                 "pubkey",
-                8
-              ]
-            }
-          },
-          {
-            "name": "prize_amounts",
-            "type": {
-              "array": [
-                "u64",
                 8
               ]
             }
@@ -817,6 +873,15 @@
           },
           {
             "name": "boxes",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "board",
             "type": {
               "array": [
                 "u8",

@@ -6,16 +6,19 @@ use crate::error::DealError;
 use crate::payout::Payout;
 use crate::seat::{Phase, Seat};
 
+const BOARD_VECTOR: [u8; 8] = [6, 3, 5, 7, 4, 2, 1, 0];
+
 fn rnd(n: u64) -> [u8; 32] {
     let mut r = [0u8; 32];
     r[..8].copy_from_slice(&n.to_le_bytes());
     r
 }
 
-/// A seat in its first round.
+/// A seat in its first round, with its board drawn.
 pub(crate) fn game(player_box: u8) -> Seat {
     let mut s = Seat::new(Pubkey::new_unique(), Pubkey::new_unique(), 255);
     s.start(player_box, 1).unwrap();
+    s.shuffle(rnd(0), 1).unwrap();
     s
 }
 
@@ -48,7 +51,7 @@ fn offer_math() {
     // 80% of (400+250+100+75+25)/5 = 80% of 170 = 136.
     assert_eq!(g.offer_cents(), Some(136));
     g.answer(true).unwrap();
-    assert_eq!(g.phase, Phase::Won(Payout::Usdc(136 * USDC_PER_CENT)));
+    assert_eq!(g.phase, Phase::Won(Payout::Usdc(136 * UNITS_PER_CENT)));
 
     // 95% of (1500+25)/2 = 724.375, floored.
     let mut g = game(0);
@@ -225,7 +228,7 @@ fn deal_at_offer_pays_usdc() {
     }
     let offer = g.offer_cents().unwrap();
     g.answer(true).unwrap();
-    assert_eq!(g.settle().unwrap(), Payout::Usdc(offer * USDC_PER_CENT));
+    assert_eq!(g.settle().unwrap(), Payout::Usdc(offer * UNITS_PER_CENT));
 }
 
 /// splitmix64: deterministic randomness without a dev dependency.
@@ -263,8 +266,8 @@ fn play(rng: &mut Rng, deal_at: Option<u8>) -> u64 {
             }
             Phase::Offer => g.answer(Some(g.opened()) == deal_at).unwrap(),
             Phase::Won(Payout::Prize(slot)) => return PRIZE_CENTS[slot as usize],
-            Phase::Won(Payout::Usdc(units)) => return units / USDC_PER_CENT,
-            Phase::Idle | Phase::Settled(_) => unreachable!("round is in play"),
+            Phase::Won(Payout::Usdc(units)) => return units / UNITS_PER_CENT,
+            Phase::Idle | Phase::Shuffling | Phase::Settled(_) => unreachable!("round is in play"),
         }
     }
 }
@@ -329,11 +332,63 @@ pub(crate) fn finish_round(s: &mut Seat) {
 }
 
 #[test]
+fn the_board_is_drawn_once_per_round() {
+    let mut s = Seat::new(Pubkey::new_unique(), Pubkey::new_unique(), 255);
+    assert_eq!(
+        s.shuffle(rnd(0), 0).unwrap_err(),
+        DealError::StaleCallback.into()
+    );
+    s.start(3, 1).unwrap();
+    assert_eq!(s.board, [HIDDEN; 8]);
+    assert_eq!(
+        s.shuffle(rnd(0), 2).unwrap_err(),
+        DealError::StaleCallback.into()
+    );
+    // No callback yet: starting again asks for the same draw, for any box.
+    s.start(4, 1).unwrap();
+    assert_eq!((s.round, s.player_box), (1, 4));
+    s.shuffle(std::array::from_fn(|i| i as u8), 1).unwrap();
+    // scripts/check-fair.ts replays this same draw.
+    assert_eq!((s.board, s.phase), (BOARD_VECTOR, Phase::Choose));
+    let drawn = s.clone();
+    assert_eq!(
+        s.shuffle(rnd(9), 1).unwrap_err(),
+        DealError::StaleCallback.into()
+    );
+    assert_eq!(s.start(4, 1).unwrap_err(), DealError::RoundNotBought.into());
+    assert_eq!(s, drawn);
+}
+
+#[test]
+fn every_asset_is_equally_likely_on_every_value() {
+    const ROUNDS: u32 = 100_000;
+    let mut rng = Rng(11);
+    let mut counts = [[0u32; 8]; 8];
+    for _ in 0..ROUNDS {
+        let mut s = Seat::new(Pubkey::default(), Pubkey::default(), 255);
+        s.start(0, 1).unwrap();
+        let mut r = [0u8; 32];
+        r.chunks_exact_mut(8)
+            .for_each(|c| c.copy_from_slice(&rng.next().to_le_bytes()));
+        s.shuffle(r, 1).unwrap();
+        for (slot, &asset) in s.board.iter().enumerate() {
+            counts[slot][asset as usize] += 1;
+        }
+    }
+    for count in counts.iter().flatten() {
+        let p = *count as f64 / ROUNDS as f64;
+        assert!((p - 0.125).abs() < 0.005, "frequency {p}");
+    }
+}
+
+#[test]
 fn a_callback_from_an_earlier_round_is_stale() {
     let mut s = game(0);
     finish_round(&mut s);
     s.settle().unwrap();
     s.start(0, 2).unwrap();
+    assert_eq!(s.open(1).unwrap_err(), DealError::WrongPhase.into());
+    s.shuffle(rnd(0), 2).unwrap();
     s.open(1).unwrap();
     // Same box and same opened count as round 1's first open.
     assert_eq!(

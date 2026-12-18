@@ -2,8 +2,9 @@ use anchor_lang::prelude::*;
 
 pub const PRIZE_CENTS: [u64; 8] = [1500, 900, 550, 400, 250, 100, 75, 25];
 pub const ENTRY_CENTS: u64 = 500;
-/// USDC has 6 decimals, so one cent is 10^4 base units.
-pub const USDC_PER_CENT: u64 = 10_000;
+/// Every mint has 6 decimals, so one cent of USDC is 10^4 base units.
+// ponytail: mock assets trade at $1 a token, so this prices them too. Real ones need a price each.
+pub const UNITS_PER_CENT: u64 = 10_000;
 pub const HIDDEN: u8 = u8::MAX;
 pub const BOXES: u8 = 8;
 pub const FINAL_OPENED: u8 = 6;

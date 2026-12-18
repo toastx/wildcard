@@ -19,12 +19,34 @@ pub fn offer_pct(opened: u8) -> Option<u64> {
 impl Seat {
     /// Starts the round just bought. `buy` refuses a new round until the last
     /// one is paid, so a matching count also means the last round is settled.
+    /// Starting again before the board is drawn retries the draw.
     pub fn start(&mut self, player_box: u8, rounds_bought: u32) -> Result<()> {
         require!(player_box < BOXES, DealError::InvalidBox);
-        require!(rounds_bought == self.round + 1, DealError::RoundNotBought);
+        let retry = self.phase == Phase::Shuffling && rounds_bought == self.round;
+        require!(
+            retry || rounds_bought == self.round + 1,
+            DealError::RoundNotBought
+        );
         self.round = rounds_bought;
         self.player_box = player_box;
         self.boxes = [HIDDEN; 8];
+        self.board = [HIDDEN; 8];
+        self.phase = Phase::Shuffling;
+        Ok(())
+    }
+
+    /// VRF callback. Puts a random asset on each prize slot (Fisher-Yates, four
+    /// bytes a swap). Prize values stay put, so offers and odds do not change.
+    pub fn shuffle(&mut self, randomness: [u8; 32], round: u32) -> Result<()> {
+        require!(
+            self.phase == Phase::Shuffling && self.round == round,
+            DealError::StaleCallback
+        );
+        self.board = [0, 1, 2, 3, 4, 5, 6, 7];
+        for (i, bytes) in (1..8).rev().zip(randomness.chunks_exact(4)) {
+            let rnd = u32::from_le_bytes(bytes.try_into().unwrap());
+            self.board.swap(i, rnd as usize % (i + 1));
+        }
         self.phase = Phase::Choose;
         Ok(())
     }
@@ -106,7 +128,7 @@ impl Seat {
         require!(self.phase == Phase::Offer, DealError::WrongPhase);
         self.phase = if deal {
             let cents = self.offer_cents().ok_or(DealError::WrongPhase)?;
-            Phase::Won(Payout::Usdc(cents * USDC_PER_CENT))
+            Phase::Won(Payout::Usdc(cents * UNITS_PER_CENT))
         } else {
             Phase::Choose
         };

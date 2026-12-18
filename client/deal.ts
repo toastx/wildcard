@@ -39,13 +39,17 @@ export const BASE_RPC = "https://rpc.magicblock.app/devnet";
 export const ROUTER_RPC = "https://devnet-router.magicblock.app/";
 
 export const PRIZE_CENTS = [1500, 900, 550, 400, 250, 100, 75, 25] as const;
-export const PRIZE_NAMES = ["NVDAx", "AAPLx", "TSLAx", "MSFTx", "GOOGLx", "AMZNx", "METAx", "SPYx"] as const;
+/** In the order of the Vault's `asset_mints`. Each round draws which value each one carries. */
+export const ASSETS = ["NVDAx", "AAPLx", "TSLAx", "BTC", "ETH", "SOL", "XAU", "USDC"] as const;
 export const ENTRY_CENTS = 500;
-export const USDC_PER_CENT = 10_000n;
-export const USDC_DECIMALS = 6;
+/** Every mint has 6 decimals, and a mock asset is worth $1 a token. */
+export const UNITS_PER_CENT = 10_000n;
+export const DECIMALS = 6;
 export const HIDDEN = 255;
 export const BOXES = 8;
 export const FINAL_OPENED = 6;
+/** Ask for a draw again once its answer is this late. */
+export const VRF_RETRY_MS = 20_000;
 /** The seat undelegates after this many rounds; the next buy delegates it again. */
 export const ROUNDS_PER_DELEGATION = 25;
 
@@ -87,11 +91,6 @@ export const discriminator = (namespace: "global" | "account", name: string) =>
   Buffer.from(sha256(`${namespace}:${name}`)).subarray(0, 8);
 
 const u8 = (n: number) => Buffer.from([n]);
-const u64 = (n: bigint) => {
-  const b = Buffer.alloc(8);
-  b.writeBigUInt64LE(n);
-  return b;
-};
 
 const w = (pubkey: PublicKey): AccountMeta => ({ pubkey, isSigner: false, isWritable: true });
 const r = (pubkey: PublicKey): AccountMeta => ({ pubkey, isSigner: false, isWritable: false });
@@ -108,13 +107,12 @@ const ix = (name: string, keys: AccountMeta[], ...args: Buffer[]) =>
 // ---------------------------------------------------------------------------
 // Instructions, in the account order of the program's Accounts structs
 
-export const initVault = (admin: PublicKey, validator: PublicKey, usdcMint: PublicKey, prizeMints: PublicKey[], prizeAmounts: bigint[]) =>
+export const initVault = (admin: PublicKey, validator: PublicKey, usdcMint: PublicKey, assetMints: PublicKey[]) =>
   ix(
     "init_vault",
     [sw(admin), w(vaultPda()), r(usdcMint), r(SystemProgram.programId)],
     validator.toBuffer(),
-    ...prizeMints.map((m) => m.toBuffer()),
-    ...prizeAmounts.map(u64),
+    ...assetMints.map((m) => m.toBuffer()),
   );
 
 export const openSeat = (player: PublicKey, operator: PublicKey) =>
@@ -146,23 +144,20 @@ export const buyRound = (player: PublicKey, usdcMint: PublicKey) =>
     r(SystemProgram.programId),
   ]);
 
+/** What every instruction that requests a draw ends with. */
+const vrfAccounts = () => [
+  w(DEFAULT_EPHEMERAL_QUEUE),
+  r(identityPda()),
+  r(VRF_PROGRAM_ID),
+  r(SYSVAR_SLOT_HASHES_PUBKEY),
+  r(SystemProgram.programId),
+];
+
 export const startRound = (operator: PublicKey, player: PublicKey, playerBox: number) =>
-  ix("start_round", [sr(operator), w(seatPda(player)), r(ledgerPda(player))], u8(playerBox));
+  ix("start_round", [sw(operator), w(seatPda(player)), r(ledgerPda(player)), ...vrfAccounts()], u8(playerBox));
 
 export const openBox = (operator: PublicKey, player: PublicKey, boxIdx: number) =>
-  ix(
-    "open_box",
-    [
-      sw(operator),
-      w(seatPda(player)),
-      w(DEFAULT_EPHEMERAL_QUEUE),
-      r(identityPda()),
-      r(VRF_PROGRAM_ID),
-      r(SYSVAR_SLOT_HASHES_PUBKEY),
-      r(SystemProgram.programId),
-    ],
-    u8(boxIdx),
-  );
+  ix("open_box", [sw(operator), w(seatPda(player)), ...vrfAccounts()], u8(boxIdx));
 
 export const answer = (operator: PublicKey, player: PublicKey, deal: boolean) =>
   ix("answer", [sr(operator), w(seatPda(player))], u8(deal ? 1 : 0));
@@ -199,6 +194,8 @@ export const claim = (player: PublicKey, mint: PublicKey) =>
 export type Payout = { kind: "Usdc"; amount: bigint } | { kind: "Prize"; slot: number };
 export type Phase =
   | { kind: "Idle" }
+  /** Waiting for the draw that puts an asset on each prize slot. */
+  | { kind: "Shuffling" }
   | { kind: "Choose" }
   | { kind: "Revealing"; boxIdx: number }
   | { kind: "Offer" }
@@ -213,6 +210,8 @@ export interface Seat {
   round: number;
   playerBox: number;
   boxes: number[];
+  /** Asset (index into `ASSETS`) carried by each prize slot, or `HIDDEN` until drawn. */
+  board: number[];
   phase: Phase;
 }
 
@@ -226,8 +225,7 @@ export interface Vault {
   admin: PublicKey;
   validator: PublicKey;
   usdcMint: PublicKey;
-  prizeMints: PublicKey[];
-  prizeAmounts: bigint[];
+  assetMints: PublicKey[];
 }
 
 function expectAccount(data: Buffer, name: string) {
@@ -242,14 +240,15 @@ const decodePayout = (data: Buffer, at: number): Payout =>
 export function decodeSeat(data: Buffer): Seat {
   expectAccount(data, "Seat");
   const key = (at: number) => new PublicKey(data.subarray(at, at + 32));
-  const tag = data[85];
+  const tag = data[93];
   let phase: Phase;
   if (tag === 0) phase = { kind: "Idle" };
-  else if (tag === 1) phase = { kind: "Choose" };
-  else if (tag === 2) phase = { kind: "Revealing", boxIdx: data[86] };
-  else if (tag === 3) phase = { kind: "Offer" };
-  else if (tag === 4) phase = { kind: "Won", payout: decodePayout(data, 86) };
-  else if (tag === 5) phase = { kind: "Settled", payout: decodePayout(data, 86) };
+  else if (tag === 1) phase = { kind: "Shuffling" };
+  else if (tag === 2) phase = { kind: "Choose" };
+  else if (tag === 3) phase = { kind: "Revealing", boxIdx: data[94] };
+  else if (tag === 4) phase = { kind: "Offer" };
+  else if (tag === 5) phase = { kind: "Won", payout: decodePayout(data, 94) };
+  else if (tag === 6) phase = { kind: "Settled", payout: decodePayout(data, 94) };
   else throw new Error(`bad phase tag ${tag}`);
   return {
     player: key(8),
@@ -257,6 +256,7 @@ export function decodeSeat(data: Buffer): Seat {
     round: data.readUInt32LE(72),
     playerBox: data[76],
     boxes: [...data.subarray(77, 85)],
+    board: [...data.subarray(85, 93)],
     phase,
   };
 }
@@ -277,8 +277,7 @@ export function decodeVault(data: Buffer): Vault {
     admin: key(8),
     validator: key(40),
     usdcMint: key(72),
-    prizeMints: Array.from({ length: 8 }, (_, i) => key(104 + 32 * i)),
-    prizeAmounts: Array.from({ length: 8 }, (_, i) => data.readBigUInt64LE(360 + 8 * i)),
+    assetMints: Array.from({ length: 8 }, (_, i) => key(104 + 32 * i)),
   };
 }
 
@@ -307,11 +306,11 @@ export const swapBox = (g: Seat) =>
 export const pnlCents = (l: Ledger) => l.wonCents - ENTRY_CENTS * l.roundsPaid;
 
 export const payoutCents = (p: Payout) =>
-  p.kind === "Usdc" ? Number(p.amount / USDC_PER_CENT) : PRIZE_CENTS[p.slot];
+  p.kind === "Usdc" ? Number(p.amount / UNITS_PER_CENT) : PRIZE_CENTS[p.slot];
 
 /** Mint a payout is made in. */
-export const payoutMint = (payout: Payout, vault: Vault) =>
-  payout.kind === "Usdc" ? vault.usdcMint : vault.prizeMints[payout.slot];
+export const payoutMint = (payout: Payout, board: number[], vault: Vault) =>
+  payout.kind === "Usdc" ? vault.usdcMint : vault.assetMints[board[payout.slot]];
 
 // ---------------------------------------------------------------------------
 // Routing and sending
@@ -413,21 +412,37 @@ export async function buyRoundIxs(
 // RoundNotBought, or Anchor's AccountNotInitialized for a first-ever Ledger.
 const LEDGER_STALE = /0x1779|0xbc4|"Custom":\s*(6009|3012)/;
 
-/** Starts a bought round, retrying while the ER's copy of the Ledger is behind base. */
-export const startBoughtRound = (er: Connection, operator: Keypair, player: PublicKey, playerBox: number) =>
-  waitFor("the rollup to see your purchase", async () => {
+/**
+ * Starts the round just bought and waits for its board. Sends again while the
+ * ER's copy of the Ledger is behind base, or when the draw is late.
+ */
+export function startBoughtRound(
+  er: Connection,
+  operator: Keypair,
+  player: PublicKey,
+  playerBox: number,
+  round: number,
+): Promise<Seat> {
+  let requestedAt = 0;
+  return waitFor("this round's board", async () => {
+    const seat = await fetchSeat(er, player);
+    if (seat?.round === round && seat.phase.kind !== "Shuffling") return seat;
+    if (Date.now() - requestedAt < VRF_RETRY_MS) return undefined;
     try {
-      return await send(er, operator, [startRound(operator.publicKey, player, playerBox)]);
+      await send(er, operator, [startRound(operator.publicKey, player, playerBox)]);
+      requestedAt = Date.now();
     } catch (e) {
-      if (LEDGER_STALE.test(String(e))) return undefined;
-      throw e;
+      if (!LEDGER_STALE.test(String(e))) throw e;
     }
+    return undefined;
   });
+}
 
 export interface PaidRound {
   round: number;
   playerBox: number;
   boxes: number[];
+  board: number[];
   payout: Payout;
   signature: string;
 }
@@ -444,7 +459,8 @@ export function parseRoundPaid(logs: string[], signature: string): PaidRound | u
       round: data.readUInt32LE(40),
       playerBox: data[44],
       boxes: [...data.subarray(45, 53)],
-      payout: decodePayout(data, 53),
+      board: [...data.subarray(53, 61)],
+      payout: decodePayout(data, 61),
       signature,
     };
   }

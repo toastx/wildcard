@@ -35,11 +35,9 @@ pub mod deal {
     pub fn init_vault(
         ctx: Context<InitVault>,
         validator: Pubkey,
-        prize_mints: [Pubkey; 8],
-        prize_amounts: [u64; 8],
+        asset_mints: [Pubkey; 8],
     ) -> Result<()> {
-        ctx.accounts
-            .handler(validator, prize_mints, prize_amounts, &ctx.bumps)
+        ctx.accounts.handler(validator, asset_mints, &ctx.bumps)
     }
 
     pub fn open_seat(ctx: Context<OpenSeat>, operator: Pubkey) -> Result<()> {
@@ -57,9 +55,11 @@ pub mod deal {
     }
 
     pub fn start_round(ctx: Context<StartRound>, player_box: u8) -> Result<()> {
-        ctx.accounts
-            .seat
-            .start(player_box, ctx.accounts.ledger.rounds_bought)
+        ctx.accounts.handler(player_box)
+    }
+
+    pub fn shuffle(ctx: Context<Reveal>, randomness: [u8; 32], round: u32) -> Result<()> {
+        ctx.accounts.seat.shuffle(randomness, round)
     }
 
     pub fn open_box(ctx: Context<OpenBox>, box_idx: u8) -> Result<()> {

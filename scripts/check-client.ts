@@ -23,7 +23,7 @@ const size = (t: IdlType): number => {
 
 const k = () => Keypair.generate().publicKey;
 const built: Record<string, TransactionInstruction> = {
-  init_vault: deal.initVault(k(), k(), k(), Array.from({ length: 8 }, k), Array(8).fill(1n)),
+  init_vault: deal.initVault(k(), k(), k(), Array.from({ length: 8 }, k)),
   open_seat: deal.openSeat(k(), k()),
   delegate_seat: deal.delegateSeat(k()),
   buy_round: deal.buyRound(k(), k()),
@@ -34,7 +34,7 @@ const built: Record<string, TransactionInstruction> = {
   claim: deal.claim(k(), k()),
 };
 // Called by the VRF program or the delegation program, never by this client.
-const notClientCalled = new Set(["reveal", "pay_out", "process_undelegation"]);
+const notClientCalled = new Set(["shuffle", "reveal", "pay_out", "process_undelegation"]);
 
 for (const ixDef of idl.instructions as IdlIx[]) {
   if (notClientCalled.has(ixDef.name)) continue;
@@ -60,25 +60,26 @@ for (const acc of idl.accounts as { name: string; discriminator: number[] }[]) {
 // The decoders read fixed offsets; pin the field order they assume.
 const fields = (name: string) =>
   idl.types.find((t: { name: string }) => t.name === `deal::${name}`).type.fields.map((f: { name: string }) => f.name);
-assert.deepEqual(fields("Seat"), ["player", "operator", "round", "player_box", "boxes", "phase", "bump"]);
+assert.deepEqual(fields("Seat"), ["player", "operator", "round", "player_box", "boxes", "board", "phase", "bump"]);
 assert.deepEqual(fields("Ledger"), ["rounds_bought", "rounds_paid", "won_cents", "bump"]);
-assert.deepEqual(fields("RoundPaid"), ["player", "round", "player_box", "boxes", "payout"]);
-assert.deepEqual(fields("Vault"), ["admin", "validator", "usdc_mint", "prize_mints", "prize_amounts", "bump"]);
+assert.deepEqual(fields("RoundPaid"), ["player", "round", "player_box", "boxes", "board", "payout"]);
+assert.deepEqual(fields("Vault"), ["admin", "validator", "usdc_mint", "asset_mints", "bump"]);
 const variants = (name: string) =>
   idl.types.find((t: { name: string }) => t.name === `deal::${name}`).type.variants.map((v: { name: string }) => v.name);
-assert.deepEqual(variants("Phase"), ["Idle", "Choose", "Revealing", "Offer", "Won", "Settled"]);
+assert.deepEqual(variants("Phase"), ["Idle", "Shuffling", "Choose", "Revealing", "Offer", "Won", "Settled"]);
 assert.deepEqual(variants("Payout"), ["Usdc", "Prize"]);
 
 // One known event, encoded by hand, through the log parser.
 const event = Buffer.concat([
   Buffer.from((idl.events as { name: string; discriminator: number[] }[]).find((e) => e.name.endsWith("RoundPaid"))!.discriminator),
   k().toBuffer(),
-  Buffer.from([7, 0, 0, 0, 2, 5, 255, 6, 1, 2, 3, 4, 255, 1, 6]),
+  Buffer.from([7, 0, 0, 0, 2, 5, 255, 6, 1, 2, 3, 4, 255, 7, 6, 5, 4, 3, 2, 1, 0, 1, 6]),
 ]);
 assert.deepEqual(deal.parseRoundPaid(["Program log: x", `Program data: ${event.toString("base64")}`], "sig"), {
   round: 7,
   playerBox: 2,
   boxes: [5, 255, 6, 1, 2, 3, 4, 255],
+  board: [7, 6, 5, 4, 3, 2, 1, 0],
   payout: { kind: "Prize", slot: 6 },
   signature: "sig",
 });

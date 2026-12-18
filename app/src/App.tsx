@@ -4,9 +4,8 @@ import { ConnectionProvider, WalletProvider, useConnection, useWallet } from "@s
 import { WalletModalProvider, WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import * as deal from "../../client/deal.ts";
+import * as fair from "../../client/fair.ts";
 
-/** Offer a re-request once a VRF callback is this late. */
-const RETRY_AFTER_MS = 20_000;
 /** Offer a manual claim once an automatic payout is this late. */
 const COLLECT_AFTER_MS = 30_000;
 
@@ -32,8 +31,10 @@ const loadOperator = (player: PublicKey) => {
 };
 
 const usd = (cents: number) => `${cents < 0 ? "-" : ""}$${(Math.abs(cents) / 100).toFixed(2)}`;
-const payoutLabel = (p: deal.Payout) =>
-  p.kind === "Usdc" ? `${usd(deal.payoutCents(p))} USDC` : `${deal.PRIZE_NAMES[p.slot]} (worth ${usd(deal.payoutCents(p))})`;
+/** A prize slot's asset and value on this round's board. */
+const prizeLabel = (slot: number, board: number[]) => `${usd(deal.PRIZE_CENTS[slot])} of ${deal.ASSETS[board[slot]]}`;
+const payoutLabel = (p: deal.Payout, board: number[]) =>
+  p.kind === "Usdc" ? `${usd(deal.payoutCents(p))} of USDC` : prizeLabel(p.slot, board);
 
 function Table() {
   const { connection: base } = useConnection();
@@ -69,7 +70,7 @@ function Table() {
     ? "loading"
     : bought === paid
       ? "buy"
-      : bought === (seat?.round ?? 0) + 1
+      : bought === (seat?.round ?? 0) + 1 || phase?.kind === "Shuffling"
         ? "start"
         : phase?.kind === "Settled"
           ? "paying"
@@ -214,18 +215,19 @@ function Table() {
   const play = () =>
     run("", async () => {
       const key = await unlock();
+      let round = bought;
       if (stage === "buy") {
         setStatus("Approve 5 USDC in your wallet...");
         await sendWithWallet(...(await deal.buyRoundIxs(base, player!, key.publicKey, vault!)));
+        round += 1;
         setLedger(await deal.fetchLedger(base, player!));
       } else if (!er) {
         setStatus("Approve delegating your seat...");
         await sendWithWallet(deal.delegateSeat(player!));
       }
-      setStatus("Starting your round...");
+      setStatus("Drawing which asset goes on which prize...");
       const rollup = await findRollup(player!);
-      await deal.startBoughtRound(rollup, key, player!, pick!);
-      setSeat(await deal.fetchSeat(rollup, player!));
+      setSeat(await deal.startBoughtRound(rollup, key, player!, pick!, round));
       setEr(rollup);
       setPick(undefined);
     });
@@ -251,7 +253,7 @@ function Table() {
 
   const collect = (payout: deal.Payout) =>
     run("Approve collecting in your wallet...", async () => {
-      await sendWithWallet(deal.claim(player!, deal.payoutMint(payout, vault!)));
+      await sendWithWallet(deal.claim(player!, deal.payoutMint(payout, seat!.board, vault!)));
       setLedger(await deal.fetchLedger(base, player!));
     });
 
@@ -266,15 +268,15 @@ function Table() {
 
   /** The win, and after a final box, what the box left behind held. */
   function result(payout: deal.Payout) {
-    const won = `You won ${payoutLabel(payout)}.`;
+    const won = `You won ${payoutLabel(payout, seat!.board)}.`;
     if (payout.kind === "Usdc") return won;
     const [other] = deal.remaining(seat!);
-    return `${won} The other box held ${deal.PRIZE_NAMES[other]} (worth ${usd(deal.PRIZE_CENTS[other])}).`;
+    return `${won} The other box held ${prizeLabel(other, seat!.board)}.`;
   }
 
   function boxLabel(i: number) {
     const slot = seat?.boxes[i];
-    if (slot !== undefined && slot !== deal.HIDDEN) return `${deal.PRIZE_NAMES[slot]} ${usd(deal.PRIZE_CENTS[slot])}`;
+    if (slot !== undefined && slot !== deal.HIDDEN) return prizeLabel(slot, seat!.board);
     if (phase?.kind === "Revealing" && phase.boxIdx === i) return "drawing...";
     return seat?.playerBox === i ? `#${i + 1} yours` : `#${i + 1}`;
   }
@@ -304,7 +306,7 @@ function Table() {
 
   /** What this buy costs in SOL beyond the transaction fee, when it is notable. */
   const seatCost = !seat
-    ? "Your first round also opens your seat: about 0.0054 SOL, once."
+    ? "Your first round also opens your seat: about 0.0055 SOL, once."
     : seat.round > 0 && seat.round % deal.ROUNDS_PER_DELEGATION === 0
       ? `This round also renews your seat for ${deal.ROUNDS_PER_DELEGATION} rounds: about 0.0034 SOL.`
       : "";
@@ -364,7 +366,7 @@ function Table() {
               </button>
             </>
           )}
-          {stage === "play" && operator && phase?.kind === "Revealing" && now - requestedAt > RETRY_AFTER_MS && (
+          {stage === "play" && operator && phase?.kind === "Revealing" && now - requestedAt > deal.VRF_RETRY_MS && (
             <button className="action secondary" onClick={() => open(phase.boxIdx)}>
               No randomness yet: retry
             </button>
@@ -381,7 +383,7 @@ function Table() {
           )}
         </div>
 
-        {ledger && <History ledger={ledger} rounds={rounds} />}
+        {player && ledger && <History player={player} base={base} er={er} ledger={ledger} rounds={rounds} />}
       </section>
 
       <OddsPanel seat={choosing ? undefined : seat} vaultUsdc={vaultUsdc} />
@@ -407,7 +409,32 @@ function Table() {
   );
 }
 
-function History({ ledger, rounds }: { ledger: deal.Ledger; rounds: deal.PaidRound[] }) {
+interface HistoryProps {
+  player: PublicKey;
+  base: Connection;
+  er?: Connection;
+  ledger: deal.Ledger;
+  rounds: deal.PaidRound[];
+}
+
+function History({ player, base, er, ledger, rounds }: HistoryProps) {
+  const [checking, setChecking] = useState<number>();
+  const [report, setReport] = useState<{ round: deal.PaidRound; checks: fair.Check[]; oracleKey: Uint8Array }>();
+  const [error, setError] = useState("");
+
+  async function check(round: deal.PaidRound) {
+    setChecking(round.round);
+    setReport(undefined);
+    setError("");
+    try {
+      const [draws, oracleKey] = await Promise.all([fair.fetchDraws(er!, player, round.round), fair.fetchOracleKey(base)]);
+      setReport({ round, oracleKey, checks: fair.checkRound(round, draws, oracleKey) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setChecking(undefined);
+  }
+
   return (
     <div className="panel">
       <h3 style={{ marginTop: 0 }}>
@@ -419,12 +446,47 @@ function History({ ledger, rounds }: { ledger: deal.Ledger; rounds: deal.PaidRou
             <tr key={r.signature}>
               <td>#{r.round}</td>
               <td>{r.payout.kind === "Usdc" ? "Deal" : "No deal"}</td>
-              <td>{payoutLabel(r.payout)}</td>
+              <td>{payoutLabel(r.payout, r.board)}</td>
               <td>{usd(deal.payoutCents(r.payout) - deal.ENTRY_CENTS)}</td>
+              <td>
+                <button className="action secondary" disabled={!er || checking !== undefined} onClick={() => check(r)}>
+                  {checking === r.round ? "Checking..." : "Check it was fair"}
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+      {error && <div className="status error">{error}</div>}
+      {report && <FairnessReport {...report} />}
+    </div>
+  );
+}
+
+/** Runs in the player's browser on public data, so the result does not rest on our word. */
+function FairnessReport({ round, checks, oracleKey }: { round: deal.PaidRound; checks: fair.Check[]; oracleKey: Uint8Array }) {
+  return (
+    <div>
+      <h3>
+        Round #{round.round}:{" "}
+        {checks.every((c) => c.ok) ? `fair, all ${checks.length} draws check out` : "NOT fair, a draw does not match"}
+      </h3>
+      <table>
+        <tbody>
+          {checks.map((c) => (
+            <tr key={c.signature}>
+              <td>{c.boxIdx === undefined ? "Which asset is on which prize" : `Box #${c.boxIdx + 1}`}</td>
+              <td>{c.boxIdx === undefined ? "" : prizeLabel(round.boxes[c.boxIdx], round.board)}</td>
+              <td>{c.ok ? "✓ matches" : "✗ does not match"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>
+        Each result came from an outside randomness service that signs every draw. Your browser checked each signature
+        with the service's public key, then replayed the round and compared it with what Solana recorded.
+      </p>
+      <p style={{ overflowWrap: "anywhere" }}>Public key: {new PublicKey(oracleKey).toBase58()}</p>
     </div>
   );
 }
@@ -444,8 +506,8 @@ function OddsPanel({ seat, vaultUsdc }: { seat?: deal.Seat; vaultUsdc?: string }
         <tbody>
           {deal.PRIZE_CENTS.map((cents, s) => (
             <tr key={s} className={remaining.includes(s) ? "" : "gone"}>
-              <td>{deal.PRIZE_NAMES[s]}</td>
               <td>{usd(cents)}</td>
+              <td>{seat ? deal.ASSETS[seat.board[s]] : "drawn at the start"}</td>
               <td>{remaining.includes(s) ? `1/${remaining.length}` : "-"}</td>
             </tr>
           ))}

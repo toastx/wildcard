@@ -30,7 +30,8 @@ fn each_round_is_bought_once_and_paid_once() {
         );
         s.start(0, l.rounds_bought).unwrap();
         assert_eq!((s.round, s.boxes), (round, [HIDDEN; 8]));
-        // A bought round starts once.
+        s.shuffle([0; 32], round).unwrap();
+        // A started round does not start again.
         assert_eq!(
             s.start(0, l.rounds_bought).unwrap_err(),
             DealError::RoundNotBought.into()

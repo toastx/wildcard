@@ -14,6 +14,7 @@ pub struct RoundPaid {
     pub round: u32,
     pub player_box: u8,
     pub boxes: [u8; 8],
+    pub board: [u8; 8],
     pub payout: Payout,
 }
 
@@ -34,13 +35,14 @@ pub(super) fn pay<'info>(
     );
     let seat = Seat::try_deserialize(&mut &seat.try_borrow_data()?[..])?;
     let payout = ledger.pay(&seat)?;
-    let (mint, amount) = vault.payout_asset(payout);
+    let (mint, amount) = vault.payout_asset(payout, &seat.board);
     require_keys_eq!(player_token.mint, mint, DealError::WrongMint);
     emit!(RoundPaid {
         player: seat.player,
         round: seat.round,
         player_box: seat.player_box,
         boxes: seat.boxes,
+        board: seat.board,
         payout,
     });
     token::transfer(

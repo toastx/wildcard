@@ -20,14 +20,14 @@ pub struct Ledger {
 pub enum Payout {
     /// USDC base units.
     Usdc(u64),
-    /// Prize slot, paid as `prize_amounts[slot]` of `prize_mints[slot]`.
+    /// Prize slot: worth `PRIZE_CENTS[slot]`, paid in the asset the board put there.
     Prize(u8),
 }
 
 impl Payout {
     pub fn cents(&self) -> u64 {
         match self {
-            Payout::Usdc(units) => units / USDC_PER_CENT,
+            Payout::Usdc(units) => units / UNITS_PER_CENT,
             Payout::Prize(slot) => PRIZE_CENTS[*slot as usize],
         }
     }

@@ -36,7 +36,7 @@ impl<'info> Settle<'info> {
         let seat = &self.seat;
         let vault = &self.vault;
         let (player, round, bump) = (seat.player, seat.round, seat.bump);
-        let mint = vault.payout_asset(payout).0;
+        let mint = vault.payout_asset(payout, &seat.board).0;
 
         let meta = |pubkey: Pubkey, is_writable: bool| ShortAccountMeta {
             pubkey: pubkey.to_bytes().into(),

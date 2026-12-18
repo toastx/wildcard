@@ -43,7 +43,6 @@ const TOKEN_PROGRAM: Pubkey = anchor_spl::token::ID;
 const ATA_PROGRAM: Pubkey = anchor_spl::associated_token::ID;
 const SLOT_HASHES: Pubkey = Pubkey::from_str_const("SysvarS1otHashes111111111111111111111111111");
 const USDC: u64 = 1_000_000;
-const PRIZE_AMOUNTS: [u64; 8] = [15, 9, 55, 4, 25, 10, 75, 25];
 const ERROR_BASE: u32 = 6000;
 const PLAYER_BOX_LOCKED: u32 = ERROR_BASE + 2;
 const WRONG_PHASE: u32 = ERROR_BASE + 4;
@@ -53,6 +52,8 @@ const ROUND_NOT_BOUGHT: u32 = ERROR_BASE + 9;
 const ALREADY_PAID: u32 = ERROR_BASE + 10;
 const UNAUTHORIZED: u32 = ERROR_BASE + 12;
 const ANCHOR_HAS_ONE: u32 = 2001;
+/// Position of USDC among the vault's assets.
+const USDC_ASSET: usize = 7;
 const DEAL_UNITS: u64 = 1_360_000; // 80% of the average of slots 3..=7, 136 cents
 
 fn addr(p: Pubkey) -> Address {
@@ -215,7 +216,7 @@ impl World {
         account
     }
 
-    /// Fresh SVM with the program, nine mock mints and a funded vault.
+    /// Fresh SVM with the program, eight mock mints and a funded vault.
     fn boot() -> Option<World> {
         if !so_path().exists() {
             eprintln!("SKIPPED: {} not found; build it with cargo build-sbf", so_path().display());
@@ -227,9 +228,7 @@ impl World {
         svm.airdrop(&admin.pubkey(), 100_000_000_000).unwrap();
         let mut w = World { svm, admin, usdc: Pubkey::default(), prizes: [Pubkey::default(); 8] };
         w.usdc = w.create_mint();
-        for i in 0..8 {
-            w.prizes[i] = w.create_mint();
-        }
+        w.prizes = std::array::from_fn(|i| if i == USDC_ASSET { w.usdc } else { w.create_mint() });
         let vault = vault_pda();
         let admin = key(&w.admin);
         let admin_kp = w.admin.insecure_clone();
@@ -238,7 +237,7 @@ impl World {
             Base,
             &[&admin_kp],
             &[ix(
-                instruction::InitVault { validator, prize_mints: w.prizes, prize_amounts: PRIZE_AMOUNTS },
+                instruction::InitVault { validator, asset_mints: w.prizes },
                 accounts::InitVault {
                     admin,
                     vault,
@@ -247,9 +246,8 @@ impl World {
                 },
             )],
         );
-        w.fund(vault, w.usdc, 1_000 * USDC);
-        for i in 0..8 {
-            w.fund(vault, w.prizes[i], 30 * PRIZE_AMOUNTS[i]);
+        for mint in w.prizes {
+            w.fund(vault, mint, 1_000 * USDC);
         }
         Some(w)
     }
@@ -318,7 +316,16 @@ impl World {
     fn start_ix(operator: Pubkey, player: Pubkey, player_box: u8) -> Instruction {
         ix(
             instruction::StartRound { player_box },
-            accounts::StartRound { operator, seat: seat_pda(player), ledger: ledger_pda(player) },
+            accounts::StartRound {
+                operator,
+                seat: seat_pda(player),
+                ledger: ledger_pda(player),
+                oracle_queue: DEFAULT_EPHEMERAL_QUEUE.to_bytes().into(),
+                program_identity: Pubkey::find_program_address(&[b"identity"], &deal::ID).0,
+                vrf_program: VRF_PROGRAM_ID.to_bytes().into(),
+                slot_hashes: SLOT_HASHES,
+                system_program: system_program::ID,
+            },
         )
     }
 
@@ -374,11 +381,12 @@ impl World {
         )
     }
 
-    /// Buys a round on base and starts it on the ER.
+    /// Buys a round on base, starts it on the ER and draws its board.
     fn buy_and_start(&mut self, player: &Keypair, operator: &Keypair, player_box: u8) {
         let ixs = self.buy_ixs(key(player), key(operator));
         self.ok(Base, &[player], &ixs);
         self.ok(Ephemeral, &[operator], &[Self::start_ix(key(operator), key(player), player_box)]);
+        assert_eq!(self.fulfill(), vec![None], "board draw");
     }
 
     /// Opens boxes 1, 2, 3 and takes the first offer.
@@ -450,7 +458,7 @@ fn deal_pays_usdc_without_a_player_signature() {
     assert_eq!(w.token_balance(Base, vault_usdc), vault_before + 5 * USDC);
     let on_base = w.svm.get_account_for(Base, &addr(seat_pda(player))).unwrap();
     assert_eq!(on_base.owner, addr(DelegationProgram::id()), "seat is delegated");
-    let rent = w.svm.base().minimum_balance_for_rent_exemption(96);
+    let rent = w.svm.base().minimum_balance_for_rent_exemption(104);
     assert_eq!(on_base.lamports, rent + SEAT_FEE_LAMPORTS);
     let escrow = w.svm.get_account_for(Base, &addr(escrow_pda(player))).unwrap();
     assert_eq!(escrow.owner, addr(system_program::ID));
@@ -463,7 +471,14 @@ fn deal_pays_usdc_without_a_player_signature() {
     let stranger = Keypair::new();
     let start = World::start_ix(key(&stranger), player, 7);
     assert_eq!(custom(w.send(Ephemeral, &[&stranger], &[start])), ANCHOR_HAS_ONE);
+    // No box opens before the board is drawn. Starting again retries the draw:
+    // the first answer sets the board and the second is stale.
+    w.ok(Ephemeral, &[&operator_kp], &[World::start_ix(operator, player, 6)]);
+    let early = w.send(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, 0)]);
+    assert_eq!(custom(early), WRONG_PHASE);
     w.ok(Ephemeral, &[&operator_kp], &[World::start_ix(operator, player, 7)]);
+    assert_eq!(w.fulfill(), vec![None, Some(STALE_CALLBACK)]);
+    assert_eq!(w.seat(Ephemeral, player).player_box, 7);
     let again = World::start_ix(operator, player, 7);
     assert_eq!(custom(w.send(Ephemeral, &[&operator_kp], &[again])), ROUND_NOT_BOUGHT);
 
@@ -511,22 +526,28 @@ fn deal_pays_usdc_without_a_player_signature() {
 
 /// No deal to the end pays the prize. The escrow pays for the new token
 /// account, and the next buy refills it. A second win of the same asset is free.
-/// Round 1 keeps the player's box and round 2 swaps it for the last one.
+/// Round 1 keeps the player's box and round 2 swaps it for the last one. Round 3
+/// draws a board with USDC on the winning value, which needs no new account.
 #[test]
 fn no_deal_pays_the_prize_and_the_escrow_opens_its_token_account() {
     let Some(mut w) = World::boot() else { return };
-    w.svm.set_vrf_randomness(Some([0; 32]));
     let player_kp = w.new_player();
     let operator_kp = Keypair::new();
     let (player, operator) = (key(&player_kp), key(&operator_kp));
     let slot = 6u8; // slots 0..=5 go to boxes 1..=6; the final box draws remaining[0]
-    let token_account = ata(player, w.prizes[slot as usize]);
+    let units = 750_000; // slot 6 is 75 cents
     let account_rent = w.svm.base().minimum_balance_for_rent_exemption(165);
 
-    for round in 1..=2u64 {
+    for (round, board_rnd) in [(1u64, [7; 32]), (2, [7; 32]), (3, [0; 32])] {
         let top_up = w.buy_ixs(player, operator).len();
-        assert_eq!(top_up, if round == 1 { 4 } else { 2 }, "round 2 only refills the escrow");
+        assert_eq!(top_up, [4, 2, 1][round as usize - 1], "round 2 only refills the escrow");
+        w.svm.set_vrf_randomness(Some(board_rnd));
         w.buy_and_start(&player_kp, &operator_kp, 0);
+        w.svm.set_vrf_randomness(Some([0; 32]));
+        let asset = w.seat(Ephemeral, player).board[slot as usize] as usize;
+        assert_eq!(asset == USDC_ASSET, round == 3);
+        let token_account = ata(player, w.prizes[asset]);
+        let tokens_before = w.token_balance(Base, token_account);
         let escrow_before = w.lamports(Base, escrow_pda(player));
         let player_before = w.lamports(Base, player);
         for b in 1..=6 {
@@ -536,7 +557,7 @@ fn no_deal_pays_the_prize_and_the_escrow_opens_its_token_account() {
             }
         }
         // Either of the last two boxes ends the round, but the choice is final.
-        let (chosen, other) = if round == 1 { (0, 7) } else { (7, 0) };
+        let (chosen, other) = if round == 2 { (7, 0) } else { (0, 7) };
         w.ok(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, chosen)]);
         let refused = w.send(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, other)]);
         assert_eq!(custom(refused), ERROR_BASE + 3);
@@ -545,13 +566,13 @@ fn no_deal_pays_the_prize_and_the_escrow_opens_its_token_account() {
         assert_eq!(w.seat(Ephemeral, player).phase, Phase::Won(Payout::Prize(slot)));
 
         w.settle(&operator_kp, player);
-        assert_eq!(w.token_balance(Base, token_account), round * PRIZE_AMOUNTS[slot as usize]);
+        assert_eq!(w.token_balance(Base, token_account), tokens_before + units);
         let spent = escrow_before - w.lamports(Base, escrow_pda(player));
         assert_eq!(spent, if round == 1 { account_rent } else { 0 });
         assert_eq!(w.lamports(Base, player), player_before, "payout cost the wallet nothing");
         assert_eq!(w.ledger(player).won_cents, 75 * round);
     }
-    // Nothing was spent in round 2, so the next buy is a single instruction.
+    // Nothing was spent in rounds 2 and 3, so the next buy is a single instruction.
     assert_eq!(w.buy_ixs(player, operator).len(), 1);
 }
 
@@ -658,6 +679,5 @@ fn vault_holds_the_configured_prizes() {
     let account = w.svm.get_account_for(Base, &addr(vault_pda())).unwrap();
     let vault = Vault::try_deserialize(&mut &account.data[..]).unwrap();
     assert_eq!(vault.usdc_mint, w.usdc);
-    assert_eq!(vault.prize_mints, w.prizes);
-    assert_eq!(vault.prize_amounts, PRIZE_AMOUNTS);
+    assert_eq!(vault.asset_mints, w.prizes);
 }

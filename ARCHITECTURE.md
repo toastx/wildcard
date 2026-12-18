@@ -101,7 +101,13 @@ A buy is one transaction: `open_seat` and `delegate_seat` when needed, `buy_roun
 | After a win that opened a token account | Escrow refill, at most 8 times | 0.000754 |
 | Every 25 rounds | New deposit + action fees | 0.003375 |
 
-Rent uses the 2,575 lamports per byte measured on devnet. The deposit matches the Delegation Program binary in MagicSVM. Action and commit fees come from MagicBlock's documented formulas and still need a devnet check.
+Measured on devnet on 2026-12-18 with `npm run e2e`: the first round cost the player 0.005434890 SOL and the second 0.000005, each settle took 0.00001 from the seat, and a new token account took 0.000754475 from the escrow. Rounds started 0.7 to 1.5 seconds after the buy, and payouts landed about 1.5 seconds after `settle`. The renewal after 25 rounds has run only on MagicSVM.
+
+## Devnet deployment
+
+- Program `4Heg3s7AmUKonSac1pSm9KTWxZeJcWWZFRcxznYp9f6s`, vault `HD7LjVLVnCNcr4Py66aNCAFNXKSjjnwfycVPtWxaLgQi`
+- Validator `MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57` (devnet-as)
+- Admin and upgrade authority `Axht7KqiZR2shTCUBHmJcUapt5wZAVREEhEFBxeP4V69`. Scripts read its key from `ADMIN_KEYPAIR=admin.keypair.json`, which git ignores.
 
 ## Game economics
 

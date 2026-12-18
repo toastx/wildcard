@@ -8,7 +8,7 @@ publish = false
 anchor-lang = "1.2.2"
 anchor-spl = "1.2.2"
 deal = { path = "../programs/deal", features = ["no-entrypoint"] }
-ephemeral-rollups-sdk = { version = "=0.20.1", features = ["anchor", "vrf"] }
+ephemeral-rollups-sdk = { version = "=0.20.1", features = ["anchor", "instruction", "vrf"] }
 magicsvm = "0.3.1"
 solana-address = "2"
 solana-clock = "3"

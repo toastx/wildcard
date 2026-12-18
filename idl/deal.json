@@ -38,6 +38,10 @@
       ],
       "args": [
         {
+          "name": "validator",
+          "type": "pubkey"
+        },
+        {
           "name": "prize_mints",
           "type": {
             "array": [
@@ -58,16 +62,16 @@
       ]
     },
     {
-      "name": "start_game",
+      "name": "open_seat",
       "discriminator": [
-        249,
-        47,
-        252,
-        172,
+        154,
+        126,
+        111,
         184,
-        162,
-        245,
-        14
+        48,
+        15,
+        126,
+        217
       ],
       "accounts": [
         {
@@ -76,7 +80,93 @@
           "signer": true
         },
         {
-          "name": "game",
+          "name": "seat",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "operator",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "delegate_seat",
+      "docs": [
+        "Funds the seat's action fees and delegates it to the vault's validator.",
+        "Runs once at sign-up and again after every `ROUNDS_PER_DELEGATION` rounds."
+      ],
+      "discriminator": [
+        53,
+        85,
+        50,
+        81,
+        161,
+        68,
+        71,
+        212
+      ],
+      "accounts": [
+        {
+          "name": "player",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "vault"
+        },
+        {
+          "name": "buffer_seat",
+          "writable": true
+        },
+        {
+          "name": "delegation_record_seat",
+          "writable": true
+        },
+        {
+          "name": "delegation_metadata_seat",
+          "writable": true
+        },
+        {
+          "name": "seat",
+          "writable": true
+        },
+        {
+          "name": "owner_program"
+        },
+        {
+          "name": "delegation_program"
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "buy_round",
+      "discriminator": [
+        42,
+        72,
+        46,
+        28,
+        62,
+        241,
+        182,
+        181
+      ],
+      "accounts": [
+        {
+          "name": "player",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "ledger",
           "writable": true
         },
         {
@@ -97,62 +187,39 @@
           "name": "system_program"
         }
       ],
-      "args": [
+      "args": []
+    },
+    {
+      "name": "start_round",
+      "discriminator": [
+        144,
+        144,
+        43,
+        7,
+        193,
+        42,
+        217,
+        215
+      ],
+      "accounts": [
         {
           "name": "operator",
-          "type": "pubkey"
+          "signer": true
         },
+        {
+          "name": "seat",
+          "writable": true
+        },
+        {
+          "name": "ledger"
+        }
+      ],
+      "args": [
         {
           "name": "player_box",
           "type": "u8"
         }
       ]
-    },
-    {
-      "name": "delegate_game",
-      "discriminator": [
-        116,
-        183,
-        70,
-        107,
-        112,
-        223,
-        122,
-        210
-      ],
-      "accounts": [
-        {
-          "name": "player",
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "buffer_game",
-          "writable": true
-        },
-        {
-          "name": "delegation_record_game",
-          "writable": true
-        },
-        {
-          "name": "delegation_metadata_game",
-          "writable": true
-        },
-        {
-          "name": "game",
-          "writable": true
-        },
-        {
-          "name": "owner_program"
-        },
-        {
-          "name": "delegation_program"
-        },
-        {
-          "name": "system_program"
-        }
-      ],
-      "args": []
     },
     {
       "name": "open_box",
@@ -173,7 +240,7 @@
           "signer": true
         },
         {
-          "name": "game",
+          "name": "seat",
           "writable": true
         },
         {
@@ -222,7 +289,7 @@
           "signer": true
         },
         {
-          "name": "game",
+          "name": "seat",
           "writable": true
         }
       ],
@@ -243,6 +310,10 @@
         {
           "name": "opened",
           "type": "u8"
+        },
+        {
+          "name": "round",
+          "type": "u32"
         }
       ]
     },
@@ -264,7 +335,7 @@
           "signer": true
         },
         {
-          "name": "game",
+          "name": "seat",
           "writable": true
         }
       ],
@@ -276,26 +347,40 @@
       ]
     },
     {
-      "name": "finish",
+      "name": "settle",
+      "docs": [
+        "Commits the finished round and attaches `pay_out` to that commit. The",
+        "seat pays the action fee and is the escrow authority, so only this",
+        "program can schedule an action that spends the player's escrow."
+      ],
       "discriminator": [
-        67,
-        74,
-        170,
-        132,
-        125,
-        233,
-        182,
-        37
+        175,
+        42,
+        185,
+        87,
+        144,
+        131,
+        102,
+        212
       ],
       "accounts": [
         {
           "name": "operator",
-          "writable": true,
           "signer": true
         },
         {
-          "name": "game",
+          "name": "seat",
           "writable": true
+        },
+        {
+          "name": "vault"
+        },
+        {
+          "name": "magic_fee_vault",
+          "writable": true
+        },
+        {
+          "name": "deal_program"
         },
         {
           "name": "magic_program"
@@ -308,7 +393,78 @@
       "args": []
     },
     {
+      "name": "pay_out",
+      "docs": [
+        "Runs on base in the same transaction as the commit, called by the",
+        "Delegation Program. The player's escrow pays for a new token account."
+      ],
+      "discriminator": [
+        122,
+        7,
+        14,
+        119,
+        71,
+        188,
+        166,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "vault"
+        },
+        {
+          "name": "ledger",
+          "writable": true
+        },
+        {
+          "name": "player"
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "vault_token",
+          "writable": true
+        },
+        {
+          "name": "player_token",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "associated_token_program"
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "source_program"
+        },
+        {
+          "name": "escrow_auth",
+          "docs": [
+            "program can schedule this action. `pay` checks its owner and contents."
+          ]
+        },
+        {
+          "name": "escrow",
+          "docs": [
+            "proves the call came from a post-commit action."
+          ],
+          "writable": true,
+          "signer": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "claim",
+      "docs": [
+        "The same payment, signed by the player. Needed only when MagicBlock",
+        "dropped a failed `pay_out` and landed the commit without it."
+      ],
       "discriminator": [
         62,
         198,
@@ -326,7 +482,10 @@
           "signer": true
         },
         {
-          "name": "game",
+          "name": "seat"
+        },
+        {
+          "name": "ledger",
           "writable": true
         },
         {
@@ -395,16 +554,29 @@
   ],
   "accounts": [
     {
-      "name": "deal::Game",
+      "name": "deal::Ledger",
       "discriminator": [
-        27,
+        43,
+        41,
+        21,
+        213,
+        180,
+        176,
+        95,
+        32
+      ]
+    },
+    {
+      "name": "deal::Seat",
+      "discriminator": [
         90,
-        166,
-        125,
-        74,
-        100,
-        121,
-        18
+        228,
+        22,
+        90,
+        162,
+        86,
+        173,
+        26
       ]
     },
     {
@@ -423,41 +595,28 @@
   ],
   "types": [
     {
-      "name": "deal::Game",
+      "name": "deal::Ledger",
+      "docs": [
+        "What a player has bought and been paid. Lives on base and is never",
+        "delegated; the ER reads it to check that a round was bought."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "player",
-            "type": "pubkey"
+            "name": "rounds_bought",
+            "type": "u32"
           },
           {
-            "name": "operator",
-            "type": "pubkey"
+            "name": "rounds_paid",
+            "type": "u32"
           },
           {
-            "name": "player_box",
-            "type": "u8"
-          },
-          {
-            "name": "boxes",
+            "name": "won_cents",
             "docs": [
-              "Prize slot revealed for box i, or `HIDDEN`."
+              "Lifetime winnings. Profit is `won_cents - ENTRY_CENTS * rounds_bought`."
             ],
-            "type": {
-              "array": [
-                "u8",
-                8
-              ]
-            }
-          },
-          {
-            "name": "phase",
-            "type": {
-              "defined": {
-                "name": "deal::Phase"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "bump",
@@ -492,6 +651,9 @@
         "kind": "enum",
         "variants": [
           {
+            "name": "Idle"
+          },
+          {
             "name": "Choose"
           },
           {
@@ -507,6 +669,16 @@
             "name": "Offer"
           },
           {
+            "name": "Won",
+            "fields": [
+              {
+                "defined": {
+                  "name": "deal::Payout"
+                }
+              }
+            ]
+          },
+          {
             "name": "Settled",
             "fields": [
               {
@@ -520,12 +692,76 @@
       }
     },
     {
+      "name": "deal::Seat",
+      "docs": [
+        "One per player, reused for every round and delegated while they play."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "operator",
+            "docs": [
+              "Signs the player's ER transactions, so play needs no wallet popups."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "round",
+            "docs": [
+              "Rounds started. The current or last round's number."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "player_box",
+            "type": "u8"
+          },
+          {
+            "name": "boxes",
+            "docs": [
+              "Prize slot revealed for box i, or `HIDDEN`."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "phase",
+            "type": {
+              "defined": {
+                "name": "deal::Phase"
+              }
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "deal::Vault",
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "validator",
+            "docs": [
+              "The only validator seats are delegated to: its commits decide payouts."
+            ],
             "type": "pubkey"
           },
           {
@@ -559,6 +795,61 @@
           }
         ]
       }
+    },
+    {
+      "docs": [
+        "Emitted on base for every paid round: the player's game history."
+      ],
+      "name": "deal::RoundPaid",
+      "type": {
+        "fields": [
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "round",
+            "type": "u32"
+          },
+          {
+            "name": "player_box",
+            "type": "u8"
+          },
+          {
+            "name": "boxes",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "payout",
+            "type": {
+              "defined": {
+                "name": "deal::Payout"
+              }
+            }
+          }
+        ],
+        "kind": "struct"
+      }
+    }
+  ],
+  "events": [
+    {
+      "discriminator": [
+        225,
+        220,
+        210,
+        19,
+        148,
+        21,
+        127,
+        154
+      ],
+      "name": "deal::RoundPaid"
     }
   ]
 }

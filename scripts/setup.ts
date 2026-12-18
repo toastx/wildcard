@@ -4,7 +4,8 @@
 //   npm run setup -- [wallet ...]
 //
 // ADMIN_KEYPAIR (default ~/.config/solana/id.json) pays and holds every mint
-// authority. Rerunning skips what exists and only tops up and mints.
+// authority. VALIDATOR (default: the router's closest) is the only ER validator
+// seats delegate to. Rerunning skips what exists and only tops up and mints.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
@@ -36,10 +37,11 @@ if (!vault) {
     prizes.push(await createMint(conn, admin, admin.publicKey, null, deal.USDC_DECIMALS));
     console.log(`mint ${name}: ${prizes.at(-1)!.toBase58()}`);
   }
-  await deal.send(conn, admin, [deal.initVault(admin.publicKey, usdc, prizes, PRIZE_AMOUNTS)]);
+  const validator = process.env.VALIDATOR ? new PublicKey(process.env.VALIDATOR) : await deal.closestValidator(deal.router());
+  await deal.send(conn, admin, [deal.initVault(admin.publicKey, validator, usdc, prizes, PRIZE_AMOUNTS)]);
   vault = await deal.fetchVault(conn);
 }
-console.log(`vault ${deal.vaultPda().toBase58()}, USDC mint ${vault.usdcMint.toBase58()}`);
+console.log(`vault ${deal.vaultPda().toBase58()}, USDC mint ${vault.usdcMint.toBase58()}, validator ${vault.validator.toBase58()}`);
 
 // Worst case per game: a deal never exceeds the largest prize's value.
 const maxPayout = BigInt(Math.max(...deal.PRIZE_CENTS)) * deal.USDC_PER_CENT;

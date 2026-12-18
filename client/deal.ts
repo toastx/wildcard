@@ -25,6 +25,8 @@ import {
   delegateBufferPdaFromDelegatedAccountAndOwnerProgram,
   delegationMetadataPdaFromDelegatedAccount,
   delegationRecordPdaFromDelegatedAccount,
+  escrowPdaFromEscrowAuthority,
+  magicFeeVaultPdaFromValidator,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 
 export const PROGRAM_ID = new PublicKey("4Heg3s7AmUKonSac1pSm9KTWxZeJcWWZFRcxznYp9f6s");
@@ -44,6 +46,8 @@ export const USDC_DECIMALS = 6;
 export const HIDDEN = 255;
 export const BOXES = 8;
 export const FINAL_OPENED = 6;
+/** The seat undelegates after this many rounds; the next buy delegates it again. */
+export const ROUNDS_PER_DELEGATION = 25;
 
 // ---------------------------------------------------------------------------
 // PDAs
@@ -52,7 +56,10 @@ const pda = (seeds: (Buffer | Uint8Array)[], program = PROGRAM_ID) =>
   PublicKey.findProgramAddressSync(seeds, program)[0];
 
 export const vaultPda = () => pda([Buffer.from("vault")]);
-export const gamePda = (player: PublicKey) => pda([Buffer.from("game"), player.toBuffer()]);
+export const seatPda = (player: PublicKey) => pda([Buffer.from("seat"), player.toBuffer()]);
+export const ledgerPda = (player: PublicKey) => pda([Buffer.from("ledger"), player.toBuffer()]);
+/** Holds the SOL that opens the player's prize token accounts. */
+export const escrowPda = (player: PublicKey) => escrowPdaFromEscrowAuthority(seatPda(player));
 export const identityPda = () => pda([Buffer.from("identity")]);
 
 // The operator key signs every ER transaction. It is derived from the wallet's
@@ -61,9 +68,9 @@ export const operatorMessage = (player: PublicKey) =>
   new TextEncoder().encode(
     [
       "Deal or No Deal",
-      "Sign to create the session key for your game. This moves no funds.",
+      "Sign to create the key that plays your rounds. This moves no funds.",
       `program: ${PROGRAM_ID.toBase58()}`,
-      `game: ${gamePda(player).toBase58()}`,
+      `seat: ${seatPda(player).toBase58()}`,
       `player: ${player.toBase58()}`,
     ].join("\n"),
   );
@@ -101,51 +108,53 @@ const ix = (name: string, keys: AccountMeta[], ...args: Buffer[]) =>
 // ---------------------------------------------------------------------------
 // Instructions, in the account order of the program's Accounts structs
 
-export const initVault = (admin: PublicKey, usdcMint: PublicKey, prizeMints: PublicKey[], prizeAmounts: bigint[]) =>
+export const initVault = (admin: PublicKey, validator: PublicKey, usdcMint: PublicKey, prizeMints: PublicKey[], prizeAmounts: bigint[]) =>
   ix(
     "init_vault",
     [sw(admin), w(vaultPda()), r(usdcMint), r(SystemProgram.programId)],
+    validator.toBuffer(),
     ...prizeMints.map((m) => m.toBuffer()),
     ...prizeAmounts.map(u64),
   );
 
-export const startGame = (player: PublicKey, usdcMint: PublicKey, operator: PublicKey, playerBox: number) =>
-  ix(
-    "start_game",
-    [
-      sw(player),
-      w(gamePda(player)),
-      r(vaultPda()),
-      w(ata(player, usdcMint)),
-      w(ata(vaultPda(), usdcMint)),
-      r(TOKEN_PROGRAM_ID),
-      r(SystemProgram.programId),
-    ],
-    operator.toBuffer(),
-    u8(playerBox),
-  );
+export const openSeat = (player: PublicKey, operator: PublicKey) =>
+  ix("open_seat", [sw(player), w(seatPda(player)), r(SystemProgram.programId)], operator.toBuffer());
 
-export const delegateGame = (player: PublicKey, validator: PublicKey) => {
-  const game = gamePda(player);
-  return ix("delegate_game", [
+export const delegateSeat = (player: PublicKey) => {
+  const seat = seatPda(player);
+  return ix("delegate_seat", [
     sw(player),
-    w(delegateBufferPdaFromDelegatedAccountAndOwnerProgram(game, PROGRAM_ID)),
-    w(delegationRecordPdaFromDelegatedAccount(game)),
-    w(delegationMetadataPdaFromDelegatedAccount(game)),
-    w(game),
+    r(vaultPda()),
+    w(delegateBufferPdaFromDelegatedAccountAndOwnerProgram(seat, PROGRAM_ID)),
+    w(delegationRecordPdaFromDelegatedAccount(seat)),
+    w(delegationMetadataPdaFromDelegatedAccount(seat)),
+    w(seat),
     r(PROGRAM_ID),
     r(DELEGATION_PROGRAM_ID),
     r(SystemProgram.programId),
-    r(validator), // remaining account: the ER validator to delegate to
   ]);
 };
+
+export const buyRound = (player: PublicKey, usdcMint: PublicKey) =>
+  ix("buy_round", [
+    sw(player),
+    w(ledgerPda(player)),
+    r(vaultPda()),
+    w(ata(player, usdcMint)),
+    w(ata(vaultPda(), usdcMint)),
+    r(TOKEN_PROGRAM_ID),
+    r(SystemProgram.programId),
+  ]);
+
+export const startRound = (operator: PublicKey, player: PublicKey, playerBox: number) =>
+  ix("start_round", [sr(operator), w(seatPda(player)), r(ledgerPda(player))], u8(playerBox));
 
 export const openBox = (operator: PublicKey, player: PublicKey, boxIdx: number) =>
   ix(
     "open_box",
     [
       sw(operator),
-      w(gamePda(player)),
+      w(seatPda(player)),
       w(DEFAULT_EPHEMERAL_QUEUE),
       r(identityPda()),
       r(VRF_PROGRAM_ID),
@@ -156,15 +165,25 @@ export const openBox = (operator: PublicKey, player: PublicKey, boxIdx: number) 
   );
 
 export const answer = (operator: PublicKey, player: PublicKey, deal: boolean) =>
-  ix("answer", [sr(operator), w(gamePda(player))], u8(deal ? 1 : 0));
+  ix("answer", [sr(operator), w(seatPda(player))], u8(deal ? 1 : 0));
 
-export const finish = (operator: PublicKey, player: PublicKey) =>
-  ix("finish", [sw(operator), w(gamePda(player)), r(MAGIC_PROGRAM_ID), w(MAGIC_CONTEXT_ID)]);
+export const settle = (operator: PublicKey, player: PublicKey, validator: PublicKey) =>
+  ix("settle", [
+    sr(operator),
+    w(seatPda(player)),
+    r(vaultPda()),
+    w(magicFeeVaultPdaFromValidator(validator)),
+    r(PROGRAM_ID),
+    r(MAGIC_PROGRAM_ID),
+    w(MAGIC_CONTEXT_ID),
+  ]);
 
+/** Fallback for a payout that did not arrive with its commit. */
 export const claim = (player: PublicKey, mint: PublicKey) =>
   ix("claim", [
     sw(player),
-    w(gamePda(player)),
+    r(seatPda(player)),
+    w(ledgerPda(player)),
     r(vaultPda()),
     r(mint),
     w(ata(vaultPda(), mint)),
@@ -179,21 +198,33 @@ export const claim = (player: PublicKey, mint: PublicKey) =>
 
 export type Payout = { kind: "Usdc"; amount: bigint } | { kind: "Prize"; slot: number };
 export type Phase =
+  | { kind: "Idle" }
   | { kind: "Choose" }
   | { kind: "Revealing"; boxIdx: number }
   | { kind: "Offer" }
+  /** Over, not yet committed. */
+  | { kind: "Won"; payout: Payout }
+  /** Commit scheduled; paid once it lands on base. */
   | { kind: "Settled"; payout: Payout };
 
-export interface Game {
+export interface Seat {
   player: PublicKey;
   operator: PublicKey;
+  round: number;
   playerBox: number;
   boxes: number[];
   phase: Phase;
 }
 
+export interface Ledger {
+  roundsBought: number;
+  roundsPaid: number;
+  wonCents: number;
+}
+
 export interface Vault {
   admin: PublicKey;
+  validator: PublicKey;
   usdcMint: PublicKey;
   prizeMints: PublicKey[];
   prizeAmounts: bigint[];
@@ -205,21 +236,38 @@ function expectAccount(data: Buffer, name: string) {
   }
 }
 
-export function decodeGame(data: Buffer): Game {
-  expectAccount(data, "Game");
+const decodePayout = (data: Buffer, at: number): Payout =>
+  data[at] === 0 ? { kind: "Usdc", amount: data.readBigUInt64LE(at + 1) } : { kind: "Prize", slot: data[at + 1] };
+
+export function decodeSeat(data: Buffer): Seat {
+  expectAccount(data, "Seat");
   const key = (at: number) => new PublicKey(data.subarray(at, at + 32));
-  const boxes = [...data.subarray(73, 81)];
-  const tag = data[81];
+  const tag = data[85];
   let phase: Phase;
-  if (tag === 0) phase = { kind: "Choose" };
-  else if (tag === 1) phase = { kind: "Revealing", boxIdx: data[82] };
-  else if (tag === 2) phase = { kind: "Offer" };
-  else if (tag === 3) {
-    const payout: Payout =
-      data[82] === 0 ? { kind: "Usdc", amount: data.readBigUInt64LE(83) } : { kind: "Prize", slot: data[83] };
-    phase = { kind: "Settled", payout };
-  } else throw new Error(`bad phase tag ${tag}`);
-  return { player: key(8), operator: key(40), playerBox: data[72], boxes, phase };
+  if (tag === 0) phase = { kind: "Idle" };
+  else if (tag === 1) phase = { kind: "Choose" };
+  else if (tag === 2) phase = { kind: "Revealing", boxIdx: data[86] };
+  else if (tag === 3) phase = { kind: "Offer" };
+  else if (tag === 4) phase = { kind: "Won", payout: decodePayout(data, 86) };
+  else if (tag === 5) phase = { kind: "Settled", payout: decodePayout(data, 86) };
+  else throw new Error(`bad phase tag ${tag}`);
+  return {
+    player: key(8),
+    operator: key(40),
+    round: data.readUInt32LE(72),
+    playerBox: data[76],
+    boxes: [...data.subarray(77, 85)],
+    phase,
+  };
+}
+
+export function decodeLedger(data: Buffer): Ledger {
+  expectAccount(data, "Ledger");
+  return {
+    roundsBought: data.readUInt32LE(8),
+    roundsPaid: data.readUInt32LE(12),
+    wonCents: Number(data.readBigUInt64LE(16)),
+  };
 }
 
 export function decodeVault(data: Buffer): Vault {
@@ -227,20 +275,21 @@ export function decodeVault(data: Buffer): Vault {
   const key = (at: number) => new PublicKey(data.subarray(at, at + 32));
   return {
     admin: key(8),
-    usdcMint: key(40),
-    prizeMints: Array.from({ length: 8 }, (_, i) => key(72 + 32 * i)),
-    prizeAmounts: Array.from({ length: 8 }, (_, i) => data.readBigUInt64LE(328 + 8 * i)),
+    validator: key(40),
+    usdcMint: key(72),
+    prizeMints: Array.from({ length: 8 }, (_, i) => key(104 + 32 * i)),
+    prizeAmounts: Array.from({ length: 8 }, (_, i) => data.readBigUInt64LE(360 + 8 * i)),
   };
 }
 
 // ---------------------------------------------------------------------------
 // Derived numbers, mirroring the program (display only)
 
-export const opened = (g: Game) => g.boxes.filter((s, i) => i !== g.playerBox && s !== HIDDEN).length;
-export const remaining = (g: Game) => [...Array(BOXES).keys()].filter((s) => !g.boxes.includes(s));
+export const opened = (g: Seat) => g.boxes.filter((s, i) => i !== g.playerBox && s !== HIDDEN).length;
+export const remaining = (g: Seat) => [...Array(BOXES).keys()].filter((s) => !g.boxes.includes(s));
 export const offerPct = (openedCount: number) => ({ 3: 80, 5: 90, 6: 95 })[openedCount];
 
-export function offerCents(g: Game): number | undefined {
+export function offerCents(g: Seat): number | undefined {
   const pct = offerPct(opened(g));
   if (pct === undefined) return undefined;
   const rest = remaining(g);
@@ -249,9 +298,15 @@ export function offerCents(g: Game): number | undefined {
 }
 
 /** Which box the next open must target, or undefined when the player picks. */
-export const forcedBox = (g: Game) => (opened(g) === FINAL_OPENED ? g.playerBox : undefined);
+export const forcedBox = (g: Seat) => (opened(g) === FINAL_OPENED ? g.playerBox : undefined);
 
-/** Payout mint for a settled game. */
+/** Profit over every paid round, in cents. */
+export const pnlCents = (l: Ledger) => l.wonCents - ENTRY_CENTS * l.roundsPaid;
+
+export const payoutCents = (p: Payout) =>
+  p.kind === "Usdc" ? Number(p.amount / USDC_PER_CENT) : PRIZE_CENTS[p.slot];
+
+/** Mint a payout is made in. */
 export const payoutMint = (payout: Payout, vault: Vault) =>
   payout.kind === "Usdc" ? vault.usdcMint : vault.prizeMints[payout.slot];
 
@@ -305,9 +360,115 @@ export async function send(
   return signature;
 }
 
-export async function fetchGame(conn: Connection, player: PublicKey): Promise<Game | undefined> {
-  const info = await conn.getAccountInfo(gamePda(player));
-  return info && info.owner.equals(PROGRAM_ID) ? decodeGame(info.data) : undefined;
+/** The seat as `conn` sees it. On base that is the last committed state. */
+export async function fetchSeat(conn: Connection, player: PublicKey): Promise<Seat | undefined> {
+  const info = await conn.getAccountInfo(seatPda(player));
+  return info ? decodeSeat(info.data) : undefined;
+}
+
+export async function fetchLedger(conn: Connection, player: PublicKey): Promise<Ledger | undefined> {
+  const info = await conn.getAccountInfo(ledgerPda(player));
+  return info ? decodeLedger(info.data) : undefined;
+}
+
+/**
+ * The one base transaction that buys a round. Opens and delegates the seat
+ * when needed, and refills the escrow to one token account's rent: a round
+ * wins at most one asset, so it opens at most one token account.
+ */
+export async function buyRoundIxs(
+  base: Connection,
+  player: PublicKey,
+  operator: PublicKey,
+  vault: Vault,
+): Promise<TransactionInstruction[]> {
+  // The round that ends a delegation is paid just before the seat comes back
+  // to the program, so wait for it. Otherwise this buy would not delegate it.
+  const seat = await waitFor("the seat to return to base", async () => {
+    const info = await base.getAccountInfo(seatPda(player));
+    if (!info || info.owner.equals(PROGRAM_ID)) return { info };
+    const { round } = decodeSeat(info.data);
+    return round > 0 && round % ROUNDS_PER_DELEGATION === 0 ? undefined : { info };
+  });
+  const [escrow, escrowRent, tokenAccountRent] = await Promise.all([
+    base.getBalance(escrowPda(player)),
+    base.getMinimumBalanceForRentExemption(0),
+    base.getMinimumBalanceForRentExemption(165),
+  ]);
+  const ixs: TransactionInstruction[] = [];
+  if (!seat.info) ixs.push(openSeat(player, operator));
+  if (!seat.info || seat.info.owner.equals(PROGRAM_ID)) ixs.push(delegateSeat(player));
+  ixs.push(buyRound(player, vault.usdcMint));
+  const shortfall = escrowRent + tokenAccountRent - escrow;
+  if (shortfall > 0) {
+    // The Delegation Program's own top-up would add the escrow's rent again.
+    ixs.push(SystemProgram.transfer({ fromPubkey: player, toPubkey: escrowPda(player), lamports: shortfall }));
+  }
+  return ixs;
+}
+
+// RoundNotBought, or Anchor's AccountNotInitialized for a first-ever Ledger.
+const LEDGER_STALE = /0x1779|0xbc4|"Custom":\s*(6009|3012)/;
+
+/** Starts a bought round, retrying while the ER's copy of the Ledger is behind base. */
+export const startBoughtRound = (er: Connection, operator: Keypair, player: PublicKey, playerBox: number) =>
+  waitFor("the rollup to see your purchase", async () => {
+    try {
+      return await send(er, operator, [startRound(operator.publicKey, player, playerBox)]);
+    } catch (e) {
+      if (LEDGER_STALE.test(String(e))) return undefined;
+      throw e;
+    }
+  });
+
+export interface PaidRound {
+  round: number;
+  playerBox: number;
+  boxes: number[];
+  payout: Payout;
+  signature: string;
+}
+
+const ROUND_PAID = Buffer.from(sha256("event:RoundPaid")).subarray(0, 8);
+
+/** The RoundPaid event in a transaction's logs, if it paid a round. */
+export function parseRoundPaid(logs: string[], signature: string): PaidRound | undefined {
+  for (const line of logs) {
+    if (!line.startsWith("Program data: ")) continue;
+    const data = Buffer.from(line.slice("Program data: ".length), "base64");
+    if (!data.subarray(0, 8).equals(ROUND_PAID)) continue;
+    return {
+      round: data.readUInt32LE(40),
+      playerBox: data[44],
+      boxes: [...data.subarray(45, 53)],
+      payout: decodePayout(data, 53),
+      signature,
+    };
+  }
+  return undefined;
+}
+
+/** Newest paid rounds first, read from the transactions that touched the Ledger. */
+export async function recentRounds(base: Connection, player: PublicKey, limit = 20): Promise<PaidRound[]> {
+  const signatures = await base.getSignaturesForAddress(ledgerPda(player), { limit });
+  const rounds = await Promise.all(
+    signatures.filter((s) => !s.err).map(async ({ signature }) => {
+      // Raw RPC: MagicBlock settles with v1 transactions, which web3.js may not decode.
+      const response = await fetch(base.rpcEndpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getTransaction",
+          params: [signature, { encoding: "json", commitment: "confirmed", maxSupportedTransactionVersion: 1 }],
+        }),
+      });
+      const body = (await response.json()) as { result?: { meta?: { logMessages?: string[] } } };
+      return parseRoundPaid(body.result?.meta?.logMessages ?? [], signature);
+    }),
+  );
+  return rounds.filter((round) => round !== undefined);
 }
 
 export async function fetchVault(conn: Connection): Promise<Vault> {

@@ -1,7 +1,8 @@
-// Devnet end-to-end (spec verification step 3): a full game taking the
-// first offer, then one with no deal to the end, against the real router,
-// ER and ephemeral VRF oracle. Checks base token balances and that each
-// Game is closed after claim. Run `npm run setup` first.
+// Devnet end-to-end: a round taking the first offer, then one with no deal to
+// the end, on one seat against the real router, ER and ephemeral VRF oracle.
+// Checks that winnings arrive without a player signature, and prints what the
+// player paid in SOL and how long the ER and the payout took to catch up.
+// Run `npm run setup` first.
 //
 // ADMIN_KEYPAIR (default ~/.config/solana/id.json) funds a fresh player with
 // SOL and test USDC. The operator is a fresh keypair that is never funded.
@@ -32,39 +33,40 @@ const playerUsdc = await getOrCreateAssociatedTokenAccount(base, admin, vault.us
 await mintTo(base, admin, vault.usdcMint, playerUsdc.address, admin, 20n * 10n ** 6n);
 console.log(`player ${player.publicKey.toBase58()}`);
 
-async function playOnce(takeDeal: boolean) {
-  const operator = Keypair.generate();
-  const playerBox = Math.floor(Math.random() * deal.BOXES);
-  const game = deal.gamePda(player.publicKey);
-  const validator = await deal.closestValidator(router);
-  const usdcBefore = await balance(player.publicKey, vault.usdcMint);
+const seat = deal.seatPda(player.publicKey);
+const operator = Keypair.generate();
+const sol = (lamports: number) => (lamports / 1e9).toFixed(9);
 
-  // One base transaction: start_game then delegate_game.
-  await deal.send(base, player, [
-    deal.startGame(player.publicKey, vault.usdcMint, operator.publicKey, playerBox),
-    deal.delegateGame(player.publicKey, validator),
-  ]);
-  const fqdn = await deal.waitFor("delegation", () => deal.erEndpoint(router, game));
+async function playOnce(takeDeal: boolean) {
+  const playerBox = Math.floor(Math.random() * deal.BOXES);
+  const usdcBefore = await balance(player.publicKey, vault.usdcMint);
+  const solBefore = await base.getBalance(player.publicKey);
+  await deal.send(base, player, await deal.buyRoundIxs(base, player.publicKey, operator.publicKey, vault));
+  const solAfterBuy = await base.getBalance(player.publicKey);
+  console.log(`  buy cost the player ${sol(solBefore - solAfterBuy)} SOL`);
+
+  const bought = Date.now();
+  const fqdn = await deal.waitFor("delegation", () => deal.erEndpoint(router, seat));
   const er = deal.erConnection(fqdn);
-  console.log(`  delegated to ${validator.toBase58()} at ${fqdn}, box ${playerBox}`);
+  await deal.startBoughtRound(er, operator, player.publicKey, playerBox);
+  console.log(`  started on ${fqdn} ${Date.now() - bought}ms after the buy, box ${playerBox}`);
 
   let requestedAt = 0;
   let pending: number | undefined;
-  for (;;) {
-    const g = await deal.waitFor("game on the ER", () => deal.fetchGame(er, player.publicKey));
+  let payout: deal.Payout | undefined;
+  while (!payout) {
+    const g = (await deal.fetchSeat(er, player.publicKey))!;
     const phase = g.phase;
-    if (phase.kind === "Settled") {
-      console.log(`  settled: ${JSON.stringify(phase.payout, (_, v) => (typeof v === "bigint" ? `${v}` : v))}`);
-      break;
-    }
-    if (phase.kind === "Offer") {
+    if (phase.kind === "Won") {
+      payout = phase.payout;
+    } else if (phase.kind === "Offer") {
       console.log(`  offer ${deal.offerCents(g)}c after ${deal.opened(g)} opens: ${takeDeal ? "deal" : "no deal"}`);
       await deal.send(er, operator, [deal.answer(operator.publicKey, player.publicKey, takeDeal)]);
     } else if (phase.kind === "Choose") {
       const next = deal.forcedBox(g) ?? g.boxes.findIndex((s, i) => s === deal.HIDDEN && i !== g.playerBox);
       await deal.send(er, operator, [deal.openBox(operator.publicKey, player.publicKey, next)]);
       [pending, requestedAt] = [next, Date.now()];
-    } else if (Date.now() - requestedAt > VRF_RETRY_MS && pending === phase.boxIdx) {
+    } else if (Date.now() - requestedAt > VRF_RETRY_MS && pending !== undefined) {
       console.log(`  no callback for box ${pending} after ${VRF_RETRY_MS}ms, re-requesting`);
       await deal.send(er, operator, [deal.openBox(operator.publicKey, player.publicKey, pending)]);
       requestedAt = Date.now();
@@ -73,29 +75,32 @@ async function playOnce(takeDeal: boolean) {
     }
   }
 
-  const settled = (await deal.fetchGame(er, player.publicKey))!;
-  assert.equal(settled.phase.kind, "Settled");
-  const payout = (settled.phase as { kind: "Settled"; payout: deal.Payout }).payout;
-  await deal.send(er, operator, [deal.finish(operator.publicKey, player.publicKey)]);
-  await deal.waitFor("undelegation on base", async () =>
-    (await base.getAccountInfo(game))?.owner.equals(deal.PROGRAM_ID) || undefined,
-  );
-
   const mint = deal.payoutMint(payout, vault);
   const amount = payout.kind === "Usdc" ? payout.amount : vault.prizeAmounts[payout.slot];
   const before = await balance(player.publicKey, mint);
-  await deal.send(base, player, [deal.claim(player.publicKey, mint)]);
-  assert.equal(await balance(player.publicKey, mint), before + amount, "claim pays the payout");
-  assert.equal(await base.getAccountInfo(game), null, "claim closes the game");
+  const escrowBefore = await base.getBalance(deal.escrowPda(player.publicKey));
+  const settledAt = Date.now();
+  await deal.send(er, operator, [deal.settle(operator.publicKey, player.publicKey, vault.validator)]);
+  const ledger = await deal.waitFor("the payout", async () => {
+    const l = await deal.fetchLedger(base, player.publicKey);
+    return l && l.roundsPaid === l.roundsBought ? l : undefined;
+  });
+  const escrowSpent = escrowBefore - (await base.getBalance(deal.escrowPda(player.publicKey)));
+  console.log(`  paid ${deal.payoutCents(payout)}c ${Date.now() - settledAt}ms after settle, escrow spent ${sol(escrowSpent)} SOL`);
+  assert.equal(await balance(player.publicKey, mint), before + amount, "the payout arrived");
+  assert.equal(await base.getBalance(player.publicKey), solAfterBuy, "the payout cost the wallet nothing");
   const entry = BigInt(deal.ENTRY_CENTS) * deal.USDC_PER_CENT;
   const usdcWon = payout.kind === "Usdc" ? payout.amount : 0n;
   assert.equal(await balance(player.publicKey, vault.usdcMint), usdcBefore - entry + usdcWon);
   assert.equal(await base.getBalance(operator.publicKey), 0, "operator never held lamports");
   assert.equal(payout.kind, takeDeal ? "Usdc" : "Prize");
+  const [latest] = await deal.recentRounds(base, player.publicKey);
+  assert.equal(latest?.round, ledger.roundsPaid, "the round is in the history");
 }
 
 for (const takeDeal of [true, false]) {
-  console.log(takeDeal ? "game 1: deal at the first offer" : "game 2: no deal to the end");
+  console.log(takeDeal ? "round 1: deal at the first offer" : "round 2: no deal to the end");
   await playOnce(takeDeal);
 }
 console.log("e2e passed");
+process.exit(0);

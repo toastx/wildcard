@@ -12,5 +12,12 @@ if (!program) throw new Error("no program IDL in cargo output");
 const address = out.match(/--- IDL begin address ---\r?\n(.+?)\r?\n/);
 if (!address) throw new Error("no program address in cargo output");
 const idl = { ...JSON.parse(program[1]), address: JSON.parse(address[1]) };
+// Events, with the types only they use, are printed one block each.
+idl.events = [];
+for (const [, json] of out.matchAll(/--- IDL begin event ---\r?\n([\s\S]*?)\r?\n--- IDL end event ---/g)) {
+  const { event, types } = JSON.parse(json);
+  idl.events.push(event);
+  idl.types.push(...types.filter((t) => !idl.types.some((known) => known.name === t.name)));
+}
 writeFileSync("idl/deal.json", JSON.stringify(idl, null, 2) + "\n");
 console.log(`wrote idl/deal.json (${idl.instructions.length} instructions)`);

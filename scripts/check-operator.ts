@@ -17,7 +17,7 @@ assert.ok(key.equals(deal.operatorFromSignature(second).publicKey), "same signat
 assert.ok(!key.equals(deal.operatorFromSignature(sign(other)).publicKey), "different players gave the same key");
 
 const text = new TextDecoder().decode(deal.operatorMessage(wallet.publicKey));
-assert.ok(text.includes(deal.gamePda(wallet.publicKey).toBase58()), "message is missing the game PDA");
+assert.ok(text.includes(deal.seatPda(wallet.publicKey).toBase58()), "message is missing the seat PDA");
 assert.ok(text.includes(wallet.publicKey.toBase58()), "message is missing the player");
 assert.ok(text.includes(deal.PROGRAM_ID.toBase58()), "message is missing the program id");
 

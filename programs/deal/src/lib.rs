@@ -25,7 +25,7 @@ pub use round::*;
 pub use seat::*;
 pub use vault::*;
 
-declare_id!("4Heg3s7AmUKonSac1pSm9KTWxZeJcWWZFRcxznYp9f6s");
+declare_id!("J8ogff1pa8pyjxLcX8fTS6ZhQWxbD8faHJkonQeLNzv8");
 
 #[ephemeral]
 #[program]

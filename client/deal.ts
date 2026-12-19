@@ -29,7 +29,7 @@ import {
   magicFeeVaultPdaFromValidator,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 
-export const PROGRAM_ID = new PublicKey("4Heg3s7AmUKonSac1pSm9KTWxZeJcWWZFRcxznYp9f6s");
+export const PROGRAM_ID = new PublicKey("J8ogff1pa8pyjxLcX8fTS6ZhQWxbD8faHJkonQeLNzv8");
 export const VRF_PROGRAM_ID = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz");
 export const DEFAULT_EPHEMERAL_QUEUE = new PublicKey("5hBR571xnXppuCPveTrctfTU7tJLSN94nq7kv7FRK5Tc");
 /** devnet-as, used when the router cannot name a closest validator. */

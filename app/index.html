@@ -21,7 +21,16 @@
       .panel td:last-child { text-align: right; }
       .gone { text-decoration: line-through; opacity: 0.4; }
       .status { min-height: 22px; color: #9fb3c8; }
-      .error { color: #ff7a7a; }
+      .error, .bad { color: #ff7a7a; }
+      .good { color: #7ddc9a; }
+      .proof { line-height: 1.5; }
+      .proof a { color: #6aa9ff; }
+      .proof li { margin: 4px 0; }
+      .proof details { border-top: 1px solid #3a3f4b; padding: 8px 0; }
+      .proof summary { cursor: pointer; }
+      .proof .number { font-family: ui-monospace, monospace; font-weight: 600; overflow-wrap: anywhere; }
+      .proof .picked { color: #e0b24a; font-weight: 600; }
+      .proof .fakes { display: flex; flex-wrap: wrap; gap: 8px; }
       button.action { padding: 10px 18px; border-radius: 8px; border: 0; background: #e0b24a; color: #111; font-weight: 600; cursor: pointer; }
       button.action.secondary { background: #3a3f4b; color: #eee; }
       .modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; }

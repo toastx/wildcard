@@ -5,6 +5,8 @@ import { WalletModalProvider, WalletMultiButton } from "@solana/wallet-adapter-r
 import "@solana/wallet-adapter-react-ui/styles.css";
 import * as deal from "../../client/deal.ts";
 import * as fair from "../../client/fair.ts";
+import { FairnessReport } from "./FairnessReport.tsx";
+import { payoutLabel, prizeLabel, usd } from "./labels.ts";
 
 /** Offer a manual claim once an automatic payout is this late. */
 const COLLECT_AFTER_MS = 30_000;
@@ -29,12 +31,6 @@ const loadOperator = (player: PublicKey) => {
   const secret = localStorage.getItem(operatorStorageKey(player));
   return secret ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret))) : undefined;
 };
-
-const usd = (cents: number) => `${cents < 0 ? "-" : ""}$${(Math.abs(cents) / 100).toFixed(2)}`;
-/** A prize slot's asset and value on this round's board. */
-const prizeLabel = (slot: number, board: number[]) => `${usd(deal.PRIZE_CENTS[slot])} of ${deal.ASSETS[board[slot]]}`;
-const payoutLabel = (p: deal.Payout, board: number[]) =>
-  p.kind === "Usdc" ? `${usd(deal.payoutCents(p))} of USDC` : prizeLabel(p.slot, board);
 
 function Table() {
   const { connection: base } = useConnection();
@@ -450,7 +446,7 @@ function History({ player, base, er, ledger, rounds }: HistoryProps) {
               <td>{usd(deal.payoutCents(r.payout) - deal.ENTRY_CENTS)}</td>
               <td>
                 <button className="action secondary" disabled={!er || checking !== undefined} onClick={() => check(r)}>
-                  {checking === r.round ? "Checking..." : "Check it was fair"}
+                  {checking === r.round ? "Checking..." : "See the proof"}
                 </button>
               </td>
             </tr>
@@ -458,35 +454,7 @@ function History({ player, base, er, ledger, rounds }: HistoryProps) {
         </tbody>
       </table>
       {error && <div className="status error">{error}</div>}
-      {report && <FairnessReport {...report} />}
-    </div>
-  );
-}
-
-/** Runs in the player's browser on public data, so the result does not rest on our word. */
-function FairnessReport({ round, checks, oracleKey }: { round: deal.PaidRound; checks: fair.Check[]; oracleKey: Uint8Array }) {
-  return (
-    <div>
-      <h3>
-        Round #{round.round}:{" "}
-        {checks.every((c) => c.ok) ? `fair, all ${checks.length} draws check out` : "NOT fair, a draw does not match"}
-      </h3>
-      <table>
-        <tbody>
-          {checks.map((c) => (
-            <tr key={c.signature}>
-              <td>{c.boxIdx === undefined ? "Which asset is on which prize" : `Box #${c.boxIdx + 1}`}</td>
-              <td>{c.boxIdx === undefined ? "" : prizeLabel(round.boxes[c.boxIdx], round.board)}</td>
-              <td>{c.ok ? "✓ matches" : "✗ does not match"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>
-        Each result came from an outside randomness service that signs every draw. Your browser checked each signature
-        with the service's public key, then replayed the round and compared it with what Solana recorded.
-      </p>
-      <p style={{ overflowWrap: "anywhere" }}>Public key: {new PublicKey(oracleKey).toBase58()}</p>
+      {report && er && <FairnessReport key={report.round.round} {...report} rollup={er.rpcEndpoint} />}
     </div>
   );
 }

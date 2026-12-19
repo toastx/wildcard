@@ -24,9 +24,18 @@ export interface Draw {
   signature: string;
 }
 
+/** One draw of a round, with what a person needs to redo it by hand. */
 export interface Check {
   boxIdx?: number;
+  /** The oracle made this answer, for this request. */
+  genuine: boolean;
+  /** Genuine, and it gives the result Solana recorded. */
   ok: boolean;
+  /** For a box: `left[number % left.length]` is the prize slot drawn. */
+  number: bigint;
+  /** Prize slots still in play before this draw. */
+  left: number[];
+  proof: Uint8Array;
   signature: string;
 }
 
@@ -50,17 +59,29 @@ function hashToPoint(input: Uint8Array) {
   throw new Error("no point for this input");
 }
 
-/** The 32 random bytes the game received, or undefined if the proof is not the oracle's. */
-export function verifiedRandomness(oracleKey: Uint8Array, proof: Uint8Array): Uint8Array | undefined {
+/** The 32 random bytes the game receives for an answer, genuine or not. */
+export const randomnessOf = (proof: Uint8Array) => hash(proof.subarray(32, 64));
+
+/** Whether only the oracle's secret key could have made this answer to this request. */
+export function isGenuine(oracleKey: Uint8Array, proof: Uint8Array): boolean {
   const [input, output, toG, toH, s] = [0, 32, 64, 96, 128].map((at) => proof.subarray(at, at + 32));
   const challenge = hash("VRF-Ephem-Challenge", output, toG, toH, oracleKey, input);
   const c = scalar(hash("VRF-Ephem-HashToScalar", challenge));
   try {
     const signedByOracle = Point.BASE.multiply(scalar(s)).equals(point(toG).add(point(oracleKey).multiply(c)));
     const sameKeyMadeOutput = hashToPoint(input).multiply(scalar(s)).equals(point(toH).add(point(output).multiply(c)));
-    return signedByOracle && sameKeyMadeOutput ? hash(output) : undefined;
+    return signedByOracle && sameKeyMadeOutput;
   } catch {
-    return undefined;
+    return false;
+  }
+}
+
+/** The proof with its answer replaced by one whose random bytes `wanted` accepts. */
+export function forge(proof: Uint8Array, wanted: (randomness: Uint8Array) => boolean): Uint8Array {
+  for (let i = 0; ; i++) {
+    const fake = Uint8Array.from(proof);
+    fake.set(hashToPoint(Uint8Array.of(i & 255, i >> 8)).toRawBytes(), 32);
+    if (wanted(randomnessOf(fake))) return fake;
   }
 }
 
@@ -78,11 +99,9 @@ export function boardFrom(randomness: Uint8Array): number[] {
   return board;
 }
 
-/** The prize slot a box gets, given the slots already revealed: `Seat::reveal`. */
-export function slotFrom(randomness: Uint8Array, revealed: number[]): number {
-  const left = [...Array(BOXES).keys()].filter((s) => !revealed.includes(s));
-  return left[Number(Buffer.from(randomness).readBigUInt64LE(0) % BigInt(left.length))];
-}
+export const numberFrom = (randomness: Uint8Array) => Buffer.from(randomness).readBigUInt64LE(0);
+/** The prize slot a box gets out of those left: `Seat::reveal`. */
+export const slotFrom = (number: bigint, left: number[]) => left[Number(number % BigInt(left.length))];
 
 /** Replays a paid round from its draws, in the order they were made. */
 export function checkRound(round: Pick<PaidRound, "boxes" | "board">, draws: Draw[], oracleKey: Uint8Array): Check[] {
@@ -93,25 +112,30 @@ export function checkRound(round: Pick<PaidRound, "boxes" | "board">, draws: Dra
   if (!boardDraw || drawn.join() !== openBoxes.join()) {
     throw new Error("Some of this round's draws are missing from the rollup's history, so it cannot be checked.");
   }
-  const revealed: number[] = [];
+  let left = [...Array(BOXES).keys()];
   return [boardDraw, ...boxDraws].map(({ boxIdx, proof, signature }) => {
-    const randomness = verifiedRandomness(oracleKey, proof);
-    if (boxIdx === undefined) {
-      return { signature, ok: !!randomness && boardFrom(randomness).join() === round.board.join() };
-    }
-    const ok = !!randomness && slotFrom(randomness, revealed) === round.boxes[boxIdx];
-    revealed.push(round.boxes[boxIdx]);
-    return { boxIdx, signature, ok };
+    const randomness = randomnessOf(proof);
+    const number = numberFrom(randomness);
+    const genuine = isGenuine(oracleKey, proof);
+    const check = { boxIdx, genuine, number, left, proof, signature };
+    if (boxIdx === undefined) return { ...check, ok: genuine && boardFrom(randomness).join() === round.board.join() };
+    const slot = round.boxes[boxIdx];
+    const ok = genuine && slotFrom(number, left) === slot;
+    left = left.filter((s) => s !== slot);
+    return { ...check, ok };
   });
 }
 
 // ---------------------------------------------------------------------------
 // Reading the evidence
 
-/** The oracle's public VRF key, from the VRF program's account on Solana. */
+/** The VRF program's account that publishes the oracle's key. */
+export const oracleKeyAccount = () =>
+  PublicKey.findProgramAddressSync([Buffer.from("oracle"), ORACLE.toBuffer()], VRF_PROGRAM_ID)[0];
+
+/** The oracle's public VRF key, as published on Solana. */
 export async function fetchOracleKey(base: Connection): Promise<Uint8Array> {
-  const [address] = PublicKey.findProgramAddressSync([Buffer.from("oracle"), ORACLE.toBuffer()], VRF_PROGRAM_ID);
-  const info = await base.getAccountInfo(address);
+  const info = await base.getAccountInfo(oracleKeyAccount());
   if (!info?.owner.equals(VRF_PROGRAM_ID)) throw new Error("the VRF oracle's account was not found");
   return info.data.subarray(8, 40);
 }

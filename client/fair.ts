@@ -79,16 +79,20 @@ export function isGenuine(oracleKey: Uint8Array, proof: Uint8Array): boolean {
 // ---------------------------------------------------------------------------
 // The game's two rules, mirroring round/rules.rs
 
-/** `Seat::shuffle`, swap by swap: slot `at` trades assets with slot `number % (at + 1)`. */
+/**
+ * `Seat::shuffle`, pick by pick. Prize slot `at` gets `pool[number % pool.length]`,
+ * and the pool's last asset fills the gap. The asset left at the end goes to slot 0.
+ */
 export function shuffleSteps(randomness: Uint8Array) {
   const bytes = Buffer.from(randomness);
   let board = [...Array(BOXES).keys()];
   return [7, 6, 5, 4, 3, 2, 1].map((at, i) => {
     const number = bytes.readUInt32LE(4 * i);
-    const pick = number % (at + 1);
+    const pool = board.slice(0, at + 1);
+    const pick = number % pool.length;
     board = [...board];
     [board[at], board[pick]] = [board[pick], board[at]];
-    return { at, number, pick, board };
+    return { at, number, pool, pick, board };
   });
 }
 /** The asset on each prize slot. */

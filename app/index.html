@@ -43,6 +43,10 @@
       .fair .card.lit { border-color: #e0b24a; }
       .fair .card.won { background: #e0b24a; color: #111; transform: scale(1.06); transition: transform .2s; }
       .fair .card.won small { color: #111; }
+      .fair .slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font-size: 13px; }
+      .fair .slots div { background: #0f1115; border: 1px solid transparent; border-radius: 8px; padding: 6px; text-align: center; display: grid; }
+      .fair .slots small { color: #9fb3c8; }
+      .fair .slots .lit { border-color: #e0b24a; }
       button.action { padding: 10px 18px; border-radius: 8px; border: 0; background: #e0b24a; color: #111; font-weight: 600; cursor: pointer; }
       button.action.secondary { background: #3a3f4b; color: #eee; }
       .modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; }

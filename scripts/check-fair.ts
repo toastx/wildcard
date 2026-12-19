@@ -35,16 +35,6 @@ draws.forEach((d, at) => {
 });
 assert.equal(failed(round, draws, Buffer.from(fixture.boardProof, "hex").subarray(32, 64)).length, draws.length, "another key");
 
-// The app lets a player fake any prize they like: the number works, the proof does not.
-for (const { boxIdx, left, proof } of fair.checkRound(round, draws, oracleKey).slice(1)) {
-  assert.equal(left.length, 8 - boxDraws.findIndex((d) => d.boxIdx === boxIdx));
-  for (const slot of left) {
-    const fake = fair.forge(proof, (r) => fair.slotFrom(fair.numberFrom(r), left) === slot);
-    assert.equal(fair.slotFrom(fair.numberFrom(fair.randomnessOf(fake)), left), slot);
-    assert.ok(!fair.isGenuine(oracleKey, fake), `box ${boxIdx} faked to slot ${slot}`);
-  }
-}
-
 // A recorded result that the draws do not give is caught.
 const swapped = [...round.boxes];
 [swapped[boxDraws[0].boxIdx!], swapped[boxDraws[1].boxIdx!]] = [swapped[boxDraws[1].boxIdx!], swapped[boxDraws[0].boxIdx!]];

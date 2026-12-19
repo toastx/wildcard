@@ -24,7 +24,7 @@ export interface Draw {
   signature: string;
 }
 
-/** One draw of a round, with what a person needs to redo it by hand. */
+/** One draw of a round, with what it takes to replay it. */
 export interface Check {
   boxIdx?: number;
   /** The oracle made this answer, for this request. */
@@ -76,28 +76,23 @@ export function isGenuine(oracleKey: Uint8Array, proof: Uint8Array): boolean {
   }
 }
 
-/** The proof with its answer replaced by one whose random bytes `wanted` accepts. */
-export function forge(proof: Uint8Array, wanted: (randomness: Uint8Array) => boolean): Uint8Array {
-  for (let i = 0; ; i++) {
-    const fake = Uint8Array.from(proof);
-    fake.set(hashToPoint(Uint8Array.of(i & 255, i >> 8)).toRawBytes(), 32);
-    if (wanted(randomnessOf(fake))) return fake;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // The game's two rules, mirroring round/rules.rs
 
-/** The asset on each prize slot: `Seat::shuffle`. */
-export function boardFrom(randomness: Uint8Array): number[] {
+/** `Seat::shuffle`, swap by swap: slot `at` trades assets with slot `number % (at + 1)`. */
+export function shuffleSteps(randomness: Uint8Array) {
   const bytes = Buffer.from(randomness);
-  const board = [...Array(BOXES).keys()];
-  for (let i = BOXES - 1, at = 0; i > 0; i--, at += 4) {
-    const j = bytes.readUInt32LE(at) % (i + 1);
-    [board[i], board[j]] = [board[j], board[i]];
-  }
-  return board;
+  let board = [...Array(BOXES).keys()];
+  return [7, 6, 5, 4, 3, 2, 1].map((at, i) => {
+    const number = bytes.readUInt32LE(4 * i);
+    const pick = number % (at + 1);
+    board = [...board];
+    [board[at], board[pick]] = [board[pick], board[at]];
+    return { at, number, pick, board };
+  });
 }
+/** The asset on each prize slot. */
+export const boardFrom = (randomness: Uint8Array) => shuffleSteps(randomness).at(-1)!.board;
 
 export const numberFrom = (randomness: Uint8Array) => Buffer.from(randomness).readBigUInt64LE(0);
 /** The prize slot a box gets out of those left: `Seat::reveal`. */

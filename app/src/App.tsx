@@ -4,8 +4,7 @@ import { ConnectionProvider, WalletProvider, useConnection, useWallet } from "@s
 import { WalletModalProvider, WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import * as deal from "../../client/deal.ts";
-import * as fair from "../../client/fair.ts";
-import { FairnessReport } from "./FairnessReport.tsx";
+import { Fairness } from "./Fairness.tsx";
 import { payoutLabel, prizeLabel, usd } from "./labels.ts";
 
 /** Offer a manual claim once an automatic payout is this late. */
@@ -415,22 +414,6 @@ interface HistoryProps {
 
 function History({ player, base, er, ledger, rounds }: HistoryProps) {
   const [checking, setChecking] = useState<number>();
-  const [report, setReport] = useState<{ round: deal.PaidRound; checks: fair.Check[]; oracleKey: Uint8Array }>();
-  const [error, setError] = useState("");
-
-  async function check(round: deal.PaidRound) {
-    setChecking(round.round);
-    setReport(undefined);
-    setError("");
-    try {
-      const [draws, oracleKey] = await Promise.all([fair.fetchDraws(er!, player, round.round), fair.fetchOracleKey(base)]);
-      setReport({ round, oracleKey, checks: fair.checkRound(round, draws, oracleKey) });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-    setChecking(undefined);
-  }
-
   return (
     <div className="panel">
       <h3 style={{ marginTop: 0 }}>
@@ -438,23 +421,24 @@ function History({ player, base, er, ledger, rounds }: HistoryProps) {
       </h3>
       <table>
         <tbody>
-          {rounds.map((r) => (
+          {rounds.map((r, i) => (
             <tr key={r.signature}>
               <td>#{r.round}</td>
               <td>{r.payout.kind === "Usdc" ? "Deal" : "No deal"}</td>
               <td>{payoutLabel(r.payout, r.board)}</td>
               <td>{usd(deal.payoutCents(r.payout) - deal.ENTRY_CENTS)}</td>
               <td>
-                <button className="action secondary" disabled={!er || checking !== undefined} onClick={() => check(r)}>
-                  {checking === r.round ? "Checking..." : "See the proof"}
+                <button className="action secondary" disabled={!er} onClick={() => setChecking(i)}>
+                  Fairness
                 </button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      {error && <div className="status error">{error}</div>}
-      {report && er && <FairnessReport key={report.round.round} {...report} rollup={er.rpcEndpoint} />}
+      {er && checking !== undefined && (
+        <Fairness {...{ player, base, er, rounds }} start={checking} onClose={() => setChecking(undefined)} />
+      )}
     </div>
   );
 }

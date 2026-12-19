@@ -8,8 +8,8 @@ pub enum DealError {
     BoxAlreadyOpen,
     #[msg("The player's box opens only after six other boxes")]
     PlayerBoxLocked,
-    #[msg("The final box is already chosen")]
-    FinalBoxChosen,
+    #[msg("Another box is already being opened")]
+    BoxChosen,
     #[msg("Instruction not allowed in the current phase")]
     WrongPhase,
     #[msg("Callback does not match the pending open")]

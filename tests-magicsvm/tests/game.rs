@@ -45,6 +45,7 @@ const SLOT_HASHES: Pubkey = Pubkey::from_str_const("SysvarS1otHashes111111111111
 const USDC: u64 = 1_000_000;
 const ERROR_BASE: u32 = 6000;
 const PLAYER_BOX_LOCKED: u32 = ERROR_BASE + 2;
+const BOX_CHOSEN: u32 = ERROR_BASE + 3;
 const WRONG_PHASE: u32 = ERROR_BASE + 4;
 const STALE_CALLBACK: u32 = ERROR_BASE + 5;
 const ROUND_IN_PROGRESS: u32 = ERROR_BASE + 8;
@@ -492,11 +493,11 @@ fn deal_pays_usdc_without_a_player_signature() {
     w.ok(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, 0)]);
     assert_eq!(w.fulfill(), vec![None, Some(STALE_CALLBACK)]);
 
-    // Stale: a request for box 1 is superseded by a retry on box 2 before
-    // its callback lands; the box 1 callback must not apply to box 2.
-    w.ok(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, 1)]);
+    // Once box 2 is requested, another box is refused until its draw lands.
     w.ok(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, 2)]);
-    assert_eq!(w.fulfill(), vec![Some(STALE_CALLBACK), None]);
+    let switched = w.send(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, 1)]);
+    assert_eq!(custom(switched), BOX_CHOSEN);
+    assert_eq!(w.fulfill(), vec![None]);
     let s = w.seat(Ephemeral, player);
     assert_eq!(s.boxes[1], deal::HIDDEN);
     assert_eq!((s.opened(), s.phase), (2, Phase::Choose));
@@ -560,7 +561,7 @@ fn no_deal_pays_the_prize_and_the_escrow_opens_its_token_account() {
         let (chosen, other) = if round == 2 { (7, 0) } else { (0, 7) };
         w.ok(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, chosen)]);
         let refused = w.send(Ephemeral, &[&operator_kp], &[World::open_ix(operator, player, other)]);
-        assert_eq!(custom(refused), ERROR_BASE + 3);
+        assert_eq!(custom(refused), BOX_CHOSEN);
         assert_eq!(w.fulfill(), vec![None]);
         assert_eq!(w.seat(Ephemeral, player).player_box, chosen);
         assert_eq!(w.seat(Ephemeral, player).phase, Phase::Won(Payout::Prize(slot)));

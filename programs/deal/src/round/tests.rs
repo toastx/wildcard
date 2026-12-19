@@ -103,15 +103,15 @@ fn transition_table() {
     assert_eq!(g.settle().unwrap_err(), DealError::WrongPhase.into());
     assert_eq!(g.open(8).unwrap_err(), DealError::InvalidBox.into());
 
-    // Choose -> Revealing; a retry may move to another box.
-    g.open(0).unwrap();
-    assert_eq!(g.phase, Phase::Revealing { box_idx: 0 });
-    g.open(0).unwrap();
+    // Choose -> Revealing; a retry keeps the box.
     g.open(1).unwrap();
+    assert_eq!(g.phase, Phase::Revealing { box_idx: 1 });
+    g.open(1).unwrap();
+    assert_eq!(g.open(0).unwrap_err(), DealError::BoxChosen.into());
     assert_eq!(g.phase, Phase::Revealing { box_idx: 1 });
     assert_eq!(g.answer(false).unwrap_err(), DealError::WrongPhase.into());
     assert_eq!(g.settle().unwrap_err(), DealError::WrongPhase.into());
-    // The superseded request for box 0 is stale.
+    // A callback for a box that is not being opened is stale.
     assert_eq!(
         g.reveal(rnd(0), 0, 0, g.round).unwrap_err(),
         DealError::StaleCallback.into()
@@ -182,7 +182,7 @@ fn final_box_can_be_swapped_until_it_is_requested() {
         assert_eq!((g.player_box, g.opened()), (kept, 6));
         // A retry keeps the box; changing it would be a second draw.
         g.open(kept).unwrap();
-        assert_eq!(g.open(other).unwrap_err(), DealError::FinalBoxChosen.into());
+        assert_eq!(g.open(other).unwrap_err(), DealError::BoxChosen.into());
         g.reveal(rnd(0), kept, 6, g.round).unwrap();
         assert_eq!(g.phase, Phase::Won(Payout::Prize(6)));
         assert_eq!(

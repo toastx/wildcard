@@ -71,11 +71,15 @@ impl Seat {
         Some(pct * sum / (100 * remaining.len() as u64))
     }
 
-    /// Requests a box. With two boxes left, opening the one that is not the
-    /// player's swaps it for theirs.
+    /// Requests a box. Until its draw lands, only the same box can be requested
+    /// again: switching would void the pending prize and draw another. With two
+    /// boxes left, opening the one that is not the player's swaps it for theirs.
     pub fn open(&mut self, box_idx: u8) -> Result<()> {
         match self.phase {
-            Phase::Choose | Phase::Revealing { .. } => {}
+            Phase::Choose => {}
+            Phase::Revealing { box_idx: pending } => {
+                require!(box_idx == pending, DealError::BoxChosen)
+            }
             _ => return err!(DealError::WrongPhase),
         }
         require!(box_idx < BOXES, DealError::InvalidBox);
@@ -85,10 +89,7 @@ impl Seat {
         );
         if self.opened() < FINAL_OPENED {
             require!(box_idx != self.player_box, DealError::PlayerBoxLocked);
-        } else if box_idx != self.player_box {
-            // Only before the draw is requested: switching boxes afterwards
-            // would void the pending prize and draw another.
-            require!(self.phase == Phase::Choose, DealError::FinalBoxChosen);
+        } else {
             self.player_box = box_idx;
         }
         self.phase = Phase::Revealing { box_idx };

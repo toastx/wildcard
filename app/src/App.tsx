@@ -1,21 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Connection, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { ConnectionProvider, WalletProvider, useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { WalletModalProvider, WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletModalProvider, useWalletModal } from "@solana/wallet-adapter-react-ui";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import * as deal from "../../client/deal.ts";
-import { Fairness } from "./Fairness.tsx";
-import { payoutLabel, prizeLabel, usd } from "./labels.ts";
-
-/** Offer a manual claim once an automatic payout is this late. */
-const COLLECT_AFTER_MS = 30_000;
+import { EMPTY, Table } from "./Game.tsx";
+import { boxNo } from "./labels.ts";
+import { Odds, Rounds } from "./Sheets.tsx";
 
 export default function App() {
   return (
     <ConnectionProvider endpoint={deal.BASE_RPC}>
       <WalletProvider wallets={[]} autoConnect>
         <WalletModalProvider>
-          <Table />
+          <Game />
         </WalletModalProvider>
       </WalletProvider>
     </ConnectionProvider>
@@ -31,9 +29,10 @@ const loadOperator = (player: PublicKey) => {
   return secret ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret))) : undefined;
 };
 
-function Table() {
+function Game() {
   const { connection: base } = useConnection();
   const wallet = useWallet();
+  const walletModal = useWalletModal();
   const player = wallet.publicKey;
   const playerKey = player?.toBase58();
   const router = useMemo(() => deal.router(), []);
@@ -51,7 +50,15 @@ function Table() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [requestedAt, setRequestedAt] = useState(0);
-  const [payingSince, setPayingSince] = useState(0);
+  /** The box asked for, until its draw lands or the request fails. */
+  const [asked, setAsked] = useState<number>();
+  /** The finished round has been cleared, so the next one can be picked. */
+  const [cleared, setCleared] = useState(true);
+  /** Counts deals. Fresh cards are dealt each time it changes, and at no other time. */
+  const [hand, setHand] = useState(0);
+  const dealAgain = () => setHand((n) => n + 1);
+  const [paper, setPaper] = useState<"rounds" | "odds">();
+  const [busyNow, setBusyNow] = useState(false);
   const [settleFailed, setSettleFailed] = useState(false);
   const [now, setNow] = useState(Date.now());
   const busy = useRef(false);
@@ -70,7 +77,17 @@ function Table() {
         : phase?.kind === "Settled"
           ? "paying"
           : "play";
-  const choosing = stage === "buy" || stage === "start";
+  const choosing = stage === "start" || (stage === "buy" && cleared);
+
+  // A round seen in play stays on the table until the player clears it.
+  useEffect(() => {
+    if (stage === "play" || stage === "paying") setCleared(false);
+  }, [stage]);
+
+  // Forget the box asked for once it opens, so the next round starts clean.
+  useEffect(() => {
+    if (asked !== undefined && seat && seat.boxes[asked] !== deal.HIDDEN) setAsked(undefined);
+  }, [asked, seat]);
 
   // Vault and its USDC balance, for setup and the odds panel.
   useEffect(() => {
@@ -83,11 +100,13 @@ function Table() {
 
   // Find the player's seat: none, on base, or delegated to the ER the router names.
   useEffect(() => {
+    if (seat) dealAgain();
     setLoaded(false);
     setSeat(undefined);
     setLedger(undefined);
     setEr(undefined);
     setPick(undefined);
+    setCleared(true);
     if (!player) return;
     setOperator(loadOperator(player));
     let live = true;
@@ -100,6 +119,8 @@ function Table() {
         s = (await deal.fetchSeat(rollup, player)) ?? s;
       }
       if (!live) return;
+      // Cards already in play belong to another table than the one waiting here.
+      if (s && l && l.roundsBought > l.roundsPaid && s.round === l.roundsBought) dealAgain();
       setSeat(s);
       setLedger(l);
       setEr(rollup);
@@ -131,15 +152,10 @@ function Table() {
   // Watch base for the payout.
   useEffect(() => {
     if (stage !== "paying" || !player) return;
-    setPayingSince(Date.now());
     const id = setInterval(() => {
-      setNow(Date.now());
       deal.fetchLedger(base, player).then((l) => l && setLedger(l), () => {});
     }, 2000);
-    return () => {
-      clearInterval(id);
-      setPayingSince(0);
-    };
+    return () => clearInterval(id);
   }, [stage, playerKey, base]);
 
   useEffect(() => {
@@ -162,6 +178,7 @@ function Table() {
   async function run(label: string, action: () => Promise<void>) {
     if (busy.current) return;
     busy.current = true;
+    setBusyNow(true);
     setError("");
     setStatus(label);
     try {
@@ -171,6 +188,7 @@ function Table() {
     } finally {
       setStatus("");
       busy.current = false;
+      setBusyNow(false);
     }
   }
 
@@ -229,8 +247,14 @@ function Table() {
 
   const open = (boxIdx: number) =>
     run("", async () => {
-      await sendOnEr(deal.openBox(operator!.publicKey, player!, boxIdx));
-      setRequestedAt(Date.now());
+      setAsked(boxIdx);
+      try {
+        await sendOnEr(deal.openBox(operator!.publicKey, player!, boxIdx));
+        setRequestedAt(Date.now());
+      } catch (e) {
+        setAsked(undefined);
+        throw e;
+      }
     });
 
   const answer = (takeDeal: boolean) =>
@@ -252,52 +276,9 @@ function Table() {
       setLedger(await deal.fetchLedger(base, player!));
     });
 
-  const swap = seat && deal.swapBox(seat);
-  const canOpen = (i: number) =>
-    stage === "play" &&
-    operator !== undefined &&
-    phase?.kind === "Choose" &&
-    swap === undefined &&
-    seat!.boxes[i] === deal.HIDDEN &&
-    i !== seat!.playerBox;
-
-  /** The win, and after a final box, what the box left behind held. */
-  function result(payout: deal.Payout) {
-    const won = `You won ${payoutLabel(payout, seat!.board)}.`;
-    if (payout.kind === "Usdc") return won;
-    const [other] = deal.remaining(seat!);
-    return `${won} The other box held ${prizeLabel(other, seat!.board)}.`;
-  }
-
-  function boxLabel(i: number) {
-    const slot = seat?.boxes[i];
-    if (slot !== undefined && slot !== deal.HIDDEN) return prizeLabel(slot, seat!.board);
-    if (phase?.kind === "Revealing" && phase.boxIdx === i) return "drawing...";
-    return seat?.playerBox === i ? `#${i + 1} yours` : `#${i + 1}`;
-  }
-
-  function prompt() {
-    if (!player) return "Connect a wallet to play.";
-    if (stage === "loading") return "Finding your seat...";
-    if (choosing) {
-      const last = stage === "buy" && phase?.kind === "Settled" ? `${result(phase.payout)} ` : "";
-      return last + (pick === undefined ? "Pick your box." : `Box #${pick + 1} is yours. Start when ready.`);
-    }
-    if (!operator) return "Your round is still open. Unlock it on this device to continue.";
-    switch (phase?.kind) {
-      case "Choose":
-        return swap === undefined ? "Open a box." : "Two boxes left. Keep yours or swap it?";
-      case "Revealing":
-        return `Drawing box #${phase.boxIdx + 1} with VRF...`;
-      case "Offer":
-        return "The banker is calling.";
-      case "Won":
-      case "Settled":
-        return `${result(phase.payout)} Sending it to your wallet...`;
-      default:
-        return "";
-    }
-  }
+  // A box stays asked for until its prize shows, even across a reload.
+  const drawing = phase?.kind === "Revealing" ? phase.boxIdx : asked !== undefined && seat?.boxes[asked] === deal.HIDDEN ? asked : undefined;
+  const late = phase?.kind === "Revealing" && now - requestedAt > deal.VRF_RETRY_MS;
 
   /** What this buy costs in SOL beyond the transaction fee, when it is notable. */
   const seatCost = !seat
@@ -306,186 +287,91 @@ function Table() {
       ? `This round also renews your seat for ${deal.ROUNDS_PER_DELEGATION} rounds: about 0.0034 SOL.`
       : "";
 
+  function lobby(): { head: string; sub: string; action?: string; act?: () => void } {
+    if (!player) return { head: "PICK YOUR BOX", sub: "Connect a wallet to play.", action: "CONNECT WALLET", act: () => walletModal.setVisible(true) };
+    if (stage === "loading") return { head: "PICK YOUR BOX", sub: "Finding your seat..." };
+    if (stage === "play" || stage === "paying") {
+      return {
+        head: "ROUND STILL OPEN",
+        sub: status || "Your round is still open. Unlock it on this device to continue.",
+        action: "UNLOCK",
+        act: () => run("", async () => void (await unlock())),
+      };
+    }
+    return {
+      head: "PICK YOUR BOX",
+      sub: status || (pick === undefined ? "Pick your box." : `Box ${boxNo(pick)} is yours. Start when ready.`),
+      action: stage === "buy" ? "PLAY · $5" : "START YOUR ROUND",
+      act: play,
+    };
+  }
+
+  const { head, sub, action, act } = lobby();
+  // Paying needs no key, so a finished round shows its result either way.
+  const playing = !choosing && seat !== undefined && (operator !== undefined || stage === "paying" || stage === "buy");
+  const locked = !choosing && seat !== undefined;
   return (
-    <main>
-      <header>
-        <h1>Deal or No Deal</h1>
-        <WalletMultiButton />
-      </header>
-
-      <section style={{ display: "grid", gap: 16, alignContent: "start" }}>
-        <div className="boxes">
-          {[...Array(deal.BOXES).keys()].map((i) => {
-            const inRound = !choosing && seat !== undefined;
-            const classes = [
-              "box",
-              (choosing ? pick === i : inRound && seat.playerBox === i) && "mine",
-              inRound && seat.boxes[i] !== deal.HIDDEN && "open",
-              inRound && phase?.kind === "Revealing" && phase.boxIdx === i && "drawing",
-            ];
-            return (
-              <button
-                key={i}
-                className={classes.filter(Boolean).join(" ")}
-                disabled={choosing ? !player : !canOpen(i)}
-                onClick={() => (choosing ? setPick(i) : open(i))}
-              >
-                {inRound ? boxLabel(i) : `#${i + 1}`}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="status">{status || prompt()}</div>
-        {error && <div className="status error">{error}</div>}
-
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          {choosing && player && (
-            <button className="action" disabled={pick === undefined || !vault} onClick={play}>
-              {stage === "buy" ? `Play: pay ${usd(deal.ENTRY_CENTS)} USDC` : "Start the round you bought"}
-            </button>
-          )}
-          {stage === "buy" && <span className="status">{seatCost}</span>}
-          {stage === "play" && !operator && (
-            <button className="action" onClick={() => run("", async () => void (await unlock()))}>
-              Unlock
-            </button>
-          )}
-          {stage === "play" && operator && seat && swap !== undefined && (
-            <>
-              <button className="action" onClick={() => open(seat.playerBox)}>
-                Open my box #{seat.playerBox + 1}
-              </button>
-              <button className="action secondary" onClick={() => open(swap)}>
-                Swap for box #{swap + 1}
-              </button>
-            </>
-          )}
-          {stage === "play" && operator && phase?.kind === "Revealing" && now - requestedAt > deal.VRF_RETRY_MS && (
-            <button className="action secondary" onClick={() => open(phase.boxIdx)}>
-              No randomness yet: retry
-            </button>
-          )}
-          {stage === "play" && phase?.kind === "Won" && settleFailed && (
-            <button className="action" onClick={() => void settle()}>
-              Send my winnings
-            </button>
-          )}
-          {stage === "paying" && phase?.kind === "Settled" && payingSince > 0 && now - payingSince > COLLECT_AFTER_MS && (
-            <button className="action" onClick={() => collect(phase.payout)}>
-              Not here yet: collect it
-            </button>
-          )}
-        </div>
-
-        {player && ledger && <History player={player} base={base} er={er} ledger={ledger} rounds={rounds} />}
-      </section>
-
-      <OddsPanel seat={choosing ? undefined : seat} vaultUsdc={vaultUsdc} />
-
-      {stage === "play" && operator && phase?.kind === "Offer" && seat && (
-        <div className="modal">
-          <div>
-            <div>The banker offers</div>
-            <div className="offer">{usd(deal.offerCents(seat)!)}</div>
-            <div>{deal.offerPct(deal.opened(seat))}% of the remaining average</div>
-            <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
-              <button className="action" onClick={() => answer(true)}>
-                Deal
-              </button>
-              <button className="action secondary" onClick={() => answer(false)}>
-                No deal
-              </button>
-            </div>
-          </div>
+    <>
+      <Table
+        key={hand}
+        seat={locked ? seat : EMPTY}
+        lobby={
+          playing
+            ? undefined
+            : {
+                round: locked ? seat.round : stage === "start" ? bought : bought + 1,
+                mine: locked ? seat.playerBox : pick,
+                can: (i) => choosing && player !== null && !busyNow && i !== pick,
+                onPick: setPick,
+                head,
+                sub,
+                acts: (
+                  <div className="acts">
+                    {action && (
+                      <div>
+                        <button className="btn" disabled={busyNow || (choosing && player !== null && (pick === undefined || !vault))} onClick={act}>
+                          {action}
+                        </button>
+                      </div>
+                    )}
+                    {player && (
+                      <p>
+                        {stage === "buy" && seatCost && <>{seatCost} </>}
+                        <button className="link" onClick={() => setPaper("rounds")}>
+                          My rounds
+                        </button>{" "}
+                        ·{" "}
+                        <button className="link" onClick={() => void wallet.disconnect()}>
+                          Disconnect {playerKey!.slice(0, 4)}…{playerKey!.slice(-4)}
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                ),
+              }
+        }
+        asked={drawing}
+        busy={busyNow}
+        paid={seat !== undefined && paid >= seat.round}
+        onOpen={open}
+        onAnswer={answer}
+        onAgain={() => {
+          setCleared(true);
+          dealAgain();
+        }}
+        onRounds={() => setPaper("rounds")}
+        onOdds={() => setPaper("odds")}
+        onRetry={late ? () => open(phase.boxIdx) : undefined}
+        onResend={phase?.kind === "Won" && settleFailed ? () => void settle() : undefined}
+        onCollect={() => phase?.kind === "Settled" && collect(phase.payout)}
+      />
+      {paper === "rounds" && player && <Rounds {...{ player, base, er, ledger, rounds }} onClose={() => setPaper(undefined)} />}
+      {paper === "odds" && <Odds seat={choosing ? undefined : seat} vaultUsdc={vaultUsdc} onClose={() => setPaper(undefined)} />}
+      {error && (
+        <div className="pn err" role="alert">
+          {error}
         </div>
       )}
-    </main>
-  );
-}
-
-interface HistoryProps {
-  player: PublicKey;
-  base: Connection;
-  er?: Connection;
-  ledger: deal.Ledger;
-  rounds: deal.PaidRound[];
-}
-
-function History({ player, base, er, ledger, rounds }: HistoryProps) {
-  const [checking, setChecking] = useState<number>();
-  return (
-    <div className="panel">
-      <h3 style={{ marginTop: 0 }}>
-        Your rounds: {ledger.roundsPaid}, profit {usd(deal.pnlCents(ledger))}
-      </h3>
-      <table>
-        <tbody>
-          {rounds.map((r, i) => (
-            <tr key={r.signature}>
-              <td>#{r.round}</td>
-              <td>{r.payout.kind === "Usdc" ? "Deal" : "No deal"}</td>
-              <td>{payoutLabel(r.payout, r.board)}</td>
-              <td>{usd(deal.payoutCents(r.payout) - deal.ENTRY_CENTS)}</td>
-              <td>
-                <button className="action secondary" disabled={!er} onClick={() => setChecking(i)}>
-                  Fairness
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {er && checking !== undefined && (
-        <Fairness {...{ player, base, er, rounds }} start={checking} onClose={() => setChecking(undefined)} />
-      )}
-    </div>
-  );
-}
-
-/** Mirrors the program's offer formula for display only. */
-function OddsPanel({ seat, vaultUsdc }: { seat?: deal.Seat; vaultUsdc?: string }) {
-  const remaining = seat ? deal.remaining(seat) : [...Array(deal.BOXES).keys()];
-  const sum = remaining.reduce((a, s) => a + deal.PRIZE_CENTS[s], 0);
-  const avg = sum / remaining.length;
-  const opened = seat ? deal.opened(seat) : 0;
-  const nextOfferAt = [3, 5, 6].find((n) => n >= opened);
-  const pct = nextOfferAt !== undefined ? deal.offerPct(nextOfferAt)! : undefined;
-  return (
-    <aside className="panel">
-      <h3 style={{ marginTop: 0 }}>Odds</h3>
-      <table>
-        <tbody>
-          {deal.PRIZE_CENTS.map((cents, s) => (
-            <tr key={s} className={remaining.includes(s) ? "" : "gone"}>
-              <td>{usd(cents)}</td>
-              <td>{seat ? deal.ASSETS[seat.board[s]] : "drawn at the start"}</td>
-              <td>{remaining.includes(s) ? `1/${remaining.length}` : "-"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <table style={{ marginTop: 12 }}>
-        <tbody>
-          <tr>
-            <td>Remaining average</td>
-            <td>{usd(avg)}</td>
-          </tr>
-          <tr>
-            <td>{opened === nextOfferAt ? "Current offer" : `Offer after ${nextOfferAt ?? "-"} opens`}</td>
-            <td>{pct === undefined ? "-" : `${pct}% = ${usd(Math.floor((pct * sum) / (100 * remaining.length)))}`}</td>
-          </tr>
-          <tr>
-            <td>Vault USDC</td>
-            <td>{vaultUsdc ?? "-"}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p>
-        Your box is worth {usd(3800 / 8)} on average against a {usd(deal.ENTRY_CENTS)} entry, so the house edge is at
-        least 5%. Every offer is at most 95% of the remaining average, and playing on is worth exactly that average, so
-        taking any deal only raises the edge. Worst case for the house is {usd(1500 - deal.ENTRY_CENTS)} per game.
-      </p>
-    </aside>
+    </>
   );
 }

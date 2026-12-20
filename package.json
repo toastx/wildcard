@@ -10,6 +10,7 @@
     "check:client": "tsx scripts/check-client.ts",
     "check:operator": "tsx scripts/check-operator.ts",
     "check:fair": "tsx scripts/check-fair.ts",
+    "check:scene": "tsx scripts/check-scene.ts",
     "idl": "node scripts/idl.mjs",
     "setup": "tsx scripts/setup.ts",
     "e2e": "tsx scripts/e2e.ts"

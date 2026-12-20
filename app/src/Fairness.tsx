@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import * as deal from "../../client/deal.ts";
 import * as fair from "../../client/fair.ts";
-import { usd } from "./labels.ts";
+import { still } from "./juice.ts";
+import { ASSET_LABELS, boxNo, prize } from "./labels.ts";
 
 interface Props {
   player: PublicKey;
@@ -35,26 +36,26 @@ export function Fairness({ player, base, er, rounds, start, onClose }: Props) {
   }, [round.signature, er]);
 
   return (
-    <dialog className="fair" ref={(d) => void (d && !d.open && d.showModal())} onClose={onClose}>
+    <dialog className="fair" aria-label="Fairness replay" ref={(d) => void (d && !d.open && d.showModal())} onClose={(e) => (e.stopPropagation(), onClose())}>
       <div>
-        <div className="row">
-          <button aria-label="Older round" disabled={index === rounds.length - 1} onClick={() => setIndex(index + 1)}>
+        <header>
+          <button className="tab" aria-label="Previous round" disabled={index === rounds.length - 1} onClick={() => setIndex(index + 1)}>
             ‹
           </button>
-          <b>Round #{round.round}</b>
-          <button aria-label="Newer round" disabled={index === 0} onClick={() => setIndex(index - 1)}>
+          <span className="px">Round {String(round.round).padStart(2, "0")} · fairness</span>
+          <button className="tab" aria-label="Next round" disabled={index === 0} onClick={() => setIndex(index - 1)}>
             ›
           </button>
-          <button aria-label="Close" onClick={onClose}>
+          <button className="tab" aria-label="Close" onClick={onClose}>
             ✕
           </button>
-        </div>
+        </header>
         {error ? (
-          <div className="error">{error}</div>
+          <div className="bad" role="alert">{error}</div>
         ) : checks ? (
           <Replay key={round.signature} round={round} checks={checks} />
         ) : (
-          <div className="status">Loading...</div>
+          <div className="ask" role="status">Loading...</div>
         )}
       </div>
     </dialog>
@@ -67,156 +68,189 @@ interface Step {
   /** Where `number` sits in the transaction's random bytes. */
   bytes: [from: number, to: number];
   number: bigint;
-  cards: { title: string; note?: string }[];
+  cards: string[];
   slot: number;
-  fill: string;
+  /** What lands in the slot, and the line under it. */
+  fill: [string, string];
 }
 
 /** Slots to fill, those already filled, and the steps that fill the rest. */
 function storyOf(round: deal.PaidRound, checks: fair.Check[], at: number) {
   const { boxIdx, number, left, proof } = checks[at];
-  const asset = (slot: number) => deal.ASSETS[round.board[slot]];
-  const cents = (slot: number) => usd(deal.PRIZE_CENTS[slot]);
+  const named = (slot: number): [string, string] => {
+    const { name, value } = prize(slot, round.board);
+    return [name, value];
+  };
   if (boxIdx === undefined) {
     const steps: Step[] = fair.shuffleSteps(fair.randomnessOf(proof)).map((s, i) => ({
-      question: `Which asset goes on ${cents(s.at)}?`,
+      question: `Which asset goes on ${prize(s.at).value}?`,
       bytes: [4 * i, 4 * i + 4],
       number: BigInt(s.number),
-      cards: s.pool.map((a) => ({ title: deal.ASSETS[a] })),
+      cards: s.pool.map((a) => ASSET_LABELS[a].name),
       slot: s.at,
-      fill: deal.ASSETS[s.pool[s.pick]],
+      fill: [ASSET_LABELS[s.pool[s.pick]].name, "drawn"],
     }));
     // One asset is left for the top prize, so nothing is drawn for it.
-    const last = { slot: 0, fill: asset(0) };
-    return { title: "Arranging the assets", slots: deal.PRIZE_CENTS.map((_, slot) => cents(slot)), filled: [], steps, last };
+    const last = { slot: 0, fill: [named(0)[0], "last one"] as [string, string] };
+    return { title: "Arranging the assets", slots: round.board.map((_, slot) => prize(slot).value), filled: [], steps, last };
   }
-  const prize = (slot: number) => `${cents(slot)} ${asset(slot)}`;
-  const filled = checks.slice(1, at).map((c) => ({ slot: c.boxIdx!, fill: prize(round.boxes[c.boxIdx!]) }));
-  const cards = left.map((slot) => ({ title: cents(slot), note: asset(slot) }));
+  const filled = checks.slice(1, at).map((c) => ({ slot: c.boxIdx!, fill: named(round.boxes[c.boxIdx!]) }));
   const steps: Step[] = [
-    { question: "Which prize is inside?", bytes: [0, 8], number, cards, slot: boxIdx, fill: prize(fair.slotFrom(number, left)) },
+    {
+      question: `Which prize goes in box ${boxIdx + 1}?`,
+      bytes: [0, 8],
+      number,
+      cards: left.map((slot) => named(slot)[0]),
+      slot: boxIdx,
+      fill: named(fair.slotFrom(number, left)),
+    },
   ];
-  return { title: `Opening Box ${boxIdx + 1}`, slots: round.boxes.map((_, i) => `Box ${i + 1}`), filled, steps };
+  return { title: "Filling the boxes", slots: round.boxes.map((_, i) => `BOX ${boxNo(i)}`), filled, steps };
 }
 
-// The replay is a clock. It shows the transaction, then the random bytes in it,
-// then each step sweeps its cards and holds on the pick.
-const TICK_MS = 90;
-const BYTES_AT = 6;
-const STEPS_AT = 13;
+// Each step rolls random digits, locks them left to right, then lands on the pick.
+const TICK_MS = 50;
+const LOCK_MS = 600;
+const LAND_MS = 1500;
+const HOLD_MS = 1300;
 
-function Replay({ round, checks }: { round: deal.PaidRound; checks: fair.Check[] }) {
-  const [still] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const [at, setAt] = useState(0);
-  const [clock, setClock] = useState(still ? Infinity : 0);
-  const [playing, setPlaying] = useState(!still);
+export function Replay({ round, checks }: { round: deal.PaidRound; checks: fair.Check[] }) {
+  // Without motion, a draw shows its last step, with every slot filled.
+  const first = (at: number) => (still() ? storyOf(round, checks, at).steps.length - 1 : 0);
+  const [{ at, step, auto, roll }, setPlace] = useState({ at: 0, step: first(0), auto: !still(), roll: 0 });
+  const [elapsed, setElapsed] = useState(still() ? LAND_MS : 0);
 
   const check = checks[at];
   const story = storyOf(round, checks, at);
   const { steps } = story;
-  const [sweep, hold] = steps.length > 1 ? [6, 9] : [14, 12];
-  const end = steps.length * (sweep + hold);
-  const tick = Math.max(clock - STEPS_AT, 0);
-  const current = Math.min(Math.floor(tick / (sweep + hold)), steps.length - 1);
-  const landed = tick >= end || tick % (sweep + hold) >= sweep;
-  const { question, bytes, number, cards, slot } = steps[current];
+  const { question, bytes, number, cards, slot } = steps[step];
   const pick = Number(number % BigInt(cards.length));
-  const lit = landed ? pick : tick % cards.length;
+  const landed = elapsed >= LAND_MS;
+  const lastStep = step === steps.length - 1;
+  const finished = landed && lastStep;
   const filled = new Map(
-    [...story.filled, ...steps.slice(0, landed ? current + 1 : current), ...(tick >= end && story.last ? [story.last] : [])].map(
+    [...story.filled, ...steps.slice(0, landed ? step + 1 : step), ...(finished && story.last ? [story.last] : [])].map(
       (f) => [f.slot, f.fill],
     ),
   );
 
-  useEffect(() => {
-    if (tick >= end && !playing) return;
-    const id = setTimeout(() => {
-      if (tick < end) return setClock(clock + 1);
-      if (at === checks.length - 1) return setPlaying(false);
-      setAt(at + 1);
-      setClock(0);
-    }, tick < end ? TICK_MS : 800);
-    return () => clearTimeout(id);
-  }, [clock, at, playing]);
-
-  const show = (i: number, play: boolean) => {
-    setAt(i);
-    setClock(still ? Infinity : 0);
-    setPlaying(play && !still);
+  const show = (at: number, step: number, auto: boolean) => {
+    setPlace({ at, step, auto: auto && !still(), roll: roll + 1 });
+    setElapsed(still() ? LAND_MS : 0);
   };
 
+  useEffect(() => {
+    if (still()) return;
+    const started = performance.now();
+    const id = setInterval(() => {
+      const ms = performance.now() - started;
+      setElapsed(ms);
+      if (ms >= LAND_MS) clearInterval(id);
+    }, TICK_MS);
+    return () => clearInterval(id);
+  }, [roll]);
+
+  // A draw always plays through its own steps. REPLAY ALL goes on to the next draw.
+  useEffect(() => {
+    if (!landed || still()) return;
+    if (lastStep && !auto) return;
+    if (lastStep && at === checks.length - 1) return setPlace({ at, step, auto: false, roll });
+    const id = setTimeout(() => (lastStep ? show(at + 1, 0, true) : show(at, step + 1, auto)), HOLD_MS);
+    return () => clearTimeout(id);
+  }, [landed, at, step, auto]);
+
+  const full = String(number);
+  const locked = Math.floor((Math.max(elapsed - LOCK_MS, 0) / (LAND_MS - LOCK_MS)) * full.length);
+  const shown = landed ? full : full.slice(0, locked) + Array.from(full.slice(locked), () => Math.floor(Math.random() * 10)).join("");
   const hex = Buffer.from(fair.randomnessOf(check.proof)).toString("hex");
   const [from, to] = bytes.map((b) => 2 * b);
-  const waiting = clock < STEPS_AT ? "waiting" : "";
+  const kind = check.boxIdx === undefined ? "asset" : "prize";
   return (
     <>
-      <div className="draws">
+      <div className="tabs">
         {checks.map((c, i) => (
-          <button key={c.signature} className={i === at ? "on" : ""} onClick={() => show(i, false)}>
+          <button key={c.signature} className={`tab ${i === at ? "on" : i < at ? "done" : ""}`} aria-pressed={i === at} onClick={() => show(i, first(i), false)}>
             {c.boxIdx === undefined ? "Assets" : `Box ${c.boxIdx + 1}`}
           </button>
         ))}
-        <button aria-label="Replay the round" onClick={() => show(0, true)}>
-          ▶
+        <button className="tab play" onClick={() => (auto ? setPlace({ at, step, auto: false, roll }) : show(0, first(0), true))}>
+          {auto ? "■ PLAYING" : "▶ REPLAY ALL"}
         </button>
       </div>
 
       <div>
-        <b>{story.title}</b>
-        <div className="status">{tick >= end ? "Done" : question}</div>
+        <h3 className="px">{story.title}</h3>
+        <div className="ask">{question}</div>
       </div>
 
-      <Field name="Transaction" value={check.signature} ok={check.ok} />
-      <div className={clock < BYTES_AT ? "waiting" : ""}>
+      <Field name="Draw record" value={check.signature} ok={check.ok} />
+      <div>
         <Field name="Random number inside it" value={hex}>
           {hex.slice(0, from)}
           <mark>{hex.slice(from, to)}</mark>
           {hex.slice(to)}
         </Field>
+        <div className="how">
+          The gold part, read as a number, divided by the {cards.length} {kind}s left. The remainder picks the {kind}.
+        </div>
       </div>
 
-      <div className={`sum ${waiting}`}>
-        <mark>{String(number)}</mark> % {cards.length} = <b>{lit}</b>
+      <div className="px sum">
+        <span className={`lcd ${full.length > 11 ? "long" : ""} ${landed ? "" : "spin"}`}>{shown}</span>
+        <span>% {cards.length} =</span>
+        <span key={String(landed)} className={`rest ${landed ? "" : "none"}`}>
+          {landed ? pick : "?"}
+        </span>
       </div>
 
-      <div className={`cards ${waiting}`}>
+      <div className="cands">
         {cards.map((card, i) => (
-          <div key={card.title} className={`card ${i === lit ? (landed ? "won" : "lit") : ""}`}>
-            <small>{i}</small>
-            <b>{card.title}</b>
-            {card.note && <small>{card.note}</small>}
+          <div key={`${at}.${step}.${card}`} className={`cand ${landed ? (i === pick ? "picked" : "miss") : ""}`} style={{ "--i": i } as CSSProperties}>
+            <div className="px">{i}</div>
+            {card}
           </div>
         ))}
       </div>
 
-      <div className={`slots ${waiting}`}>
-        {story.slots.map((name, i) => (
-          <div key={name} className={i === slot && tick < end ? "lit" : ""}>
-            <small>{name}</small>
-            <b>{filled.get(i) ?? "?"}</b>
-          </div>
-        ))}
+      <div className="boxes">
+        {story.slots.map((name, i) => {
+          const [main, note] = filled.get(i) ?? ["?", check.boxIdx === undefined ? "not drawn" : "sealed"];
+          return (
+            <div key={name} className={`bx ${i === slot ? "cur" : ""} ${i === slot && landed ? "new" : ""}`}>
+              <div className="px no-label">{name}</div>
+              <div className={`px fill ${main === "?" ? "none" : ""}`}>{main}</div>
+              {note}
+            </div>
+          );
+        })}
       </div>
-
     </>
   );
 }
+
+const COPY = "M5 1h9v9h-2V3H5z M2 5h9v10H2z";
 
 /** A value with a copy button. `children` is how to show it, if not as plain text. */
 function Field({ name, value, ok, children }: { name: string; value: string; ok?: boolean; children?: ReactNode }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [value]);
   return (
-    <label>
-      <span>
-        {name} {ok !== undefined && <b className={ok ? "good" : "bad"}>{ok ? "✓ verified" : "✗ does not match"}</b>}
-      </span>
-      <div className="field row">
-        <span className={children ? "wrap" : ""}>{children ?? value}</span>
-        <button aria-label={`Copy ${name}`} onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}>
-          {copied ? "✓" : "⧉"}
+    <div>
+      <div className="lbl">
+        {name} {ok !== undefined && <span className={ok ? "good" : "bad"}>{ok ? "✓ verified" : "✗ does not match"}</span>}
+      </div>
+      <div className="field">
+        <span className={`mono ${children ? "wrap" : ""}`}>{children ?? value}</span>
+        <button className="ic" aria-label={`Copy ${name.toLowerCase()}`} onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}>
+          {copied ? (
+            "✓"
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
+              <path d={COPY} fill="currentColor" />
+            </svg>
+          )}
         </button>
       </div>
-    </label>
+    </div>
   );
 }

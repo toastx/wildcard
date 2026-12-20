@@ -1,7 +1,7 @@
 // The motion CSS cannot do: flying pixels, hits that shake the table, cards
 // that lean toward the pointer, and the stage's scale.
 import { useEffect, useState, type PointerEvent } from "react";
-import type { Beat } from "./scene.ts";
+import { OFFER_MS, type Beat } from "./scene.ts";
 
 export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -96,9 +96,9 @@ function jolt(el: Element, px: number, ms = 420) {
  * shakes. With `gap`, every match of `on` is hit in turn, that far apart.
  */
 const HITS: Partial<Record<Beat, { ms: number; gap?: number; on: string; bits: number; shake: string; px: number }>> = {
-  stock: { ms: 170, gap: 95, on: ".dock .row .nm", bits: 0, shake: ".dock .paper", px: 7 },
+  stock: { ms: 170, gap: 250, on: ".dock .row .nm", bits: 0, shake: ".dock .paper", px: 7 },
   land: { ms: 190, on: ".cl.live", bits: 50, shake: ".hand", px: 9 },
-  call: { ms: 1600, on: ".offer", bits: 60, shake: ".chat", px: 12 },
+  call: { ms: OFFER_MS + 100, on: ".offer", bits: 60, shake: ".chat", px: 12 },
   sold: { ms: 90, on: ".soldprice", bits: 120, shake: ".chat", px: 14 },
   reveal: { ms: 330, on: ".slot.pick", bits: 150, shake: ".hand", px: 16 },
   left: { ms: 330, on: ".slot.other", bits: 30, shake: ".slot.other .cd", px: 6 },

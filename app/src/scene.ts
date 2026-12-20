@@ -46,6 +46,10 @@ export function rest(seat: deal.Seat, mine = seat.playerBox): Scene {
   return { beat: deal.opened(seat) === deal.FINAL_OPENED ? "final" : "board", seat, mine };
 }
 
+/** The call in ms from the chat sliding in: the Banker's entry, then his bubbles, then his offer, each given time for its sound. */
+export const BUBBLES_MS = [900, 1500, 2100];
+export const OFFER_MS = 2700;
+
 /** Whether the round's assets are drawn. Before that a seat is only a table to pick a box at. */
 export const dealt = (seat: deal.Seat) => seat.board[0] !== deal.HIDDEN;
 
@@ -66,7 +70,7 @@ export function next(scene: Scene, live: deal.Seat, asked?: number): [ms: number
   const drawn = box !== undefined && live.boxes[box] !== deal.HIDDEN;
   switch (beat) {
     case "stock":
-      return to(1300, "board");
+      return to(2000, "board");
     case "board":
     case "final": {
       const landed = live.boxes.findIndex((slot, i) => slot !== deal.HIDDEN && seat.boxes[i] === deal.HIDDEN);
@@ -81,7 +85,8 @@ export function next(scene: Scene, live: deal.Seat, asked?: number): [ms: number
     case "land":
       return live.phase.kind === "Offer" ? to(900, "ring") : [450, { ...rest(live, mine), box }];
     case "ring":
-      return to(1300, "call");
+      // The Banker's ring is two rings in its first second.
+      return to(1500, "call");
     case "call":
       return live.phase.kind === "Offer" ? undefined : [0, { ...rest(live, mine), box }];
     case "moving":
@@ -103,3 +108,12 @@ export function next(scene: Scene, live: deal.Seat, asked?: number): [ms: number
 /** Calls the Banker has made, counting one only once the phone rings. */
 export const calls = ({ beat, seat }: Scene) =>
   [3, 5, 6].filter((n) => n <= deal.opened(seat)).length - (beat === "land" && seat.phase.kind === "Offer" ? 1 : 0);
+
+/** The two boxes left at the end, and the two prizes they share. */
+export function finalTwo({ seat, box, mine }: Scene) {
+  // `box` is the last box opened, so it only names the other box once that box is drawn.
+  const sealed = seat.boxes.findIndex((slot, i) => i !== mine && slot === deal.HIDDEN);
+  const other = sealed >= 0 ? sealed : box!;
+  const known = seat.boxes.filter((_, i) => i !== mine && i !== other);
+  return { other, pair: [...Array(deal.BOXES).keys()].filter((slot) => !known.includes(slot)) };
+}

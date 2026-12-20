@@ -4,8 +4,9 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
 import * as deal from "../../client/deal.ts";
 import { lean, still, useHits, useStage } from "./juice.ts";
+import { play, setSound, soundOn, type Effect } from "./sound.ts";
 import { bankerLines, beatsEntry, boxNo, onYourFive, prize, usd } from "./labels.ts";
-import { calls, dealt, next, rest, start, type Beat, type Scene } from "./scene.ts";
+import { BUBBLES_MS, calls, dealt, finalTwo, next, OFFER_MS, rest, start, type Beat, type Scene } from "./scene.ts";
 
 const TILT = [-2, 4, 0, -3, -1, -1, 3, 2];
 const SEGMENTS = ["#4EA86A", "#65AA64", "#7DAB5D", "#94AD57", "#ACAE50", "#C3B04A", "#DBB143", "#F2B33D", "#ECA43D", "#E6943E", "#E0853E", "#DB753E", "#D5663E", "#CF563F", "#C9473F"];
@@ -97,11 +98,26 @@ function Room({ beat, duel, tagline, lcd, children }: RoomProps) {
               <div className="px">{tagline}</div>
             </div>
             {lcd}
+            <Music />
           </header>
           <div className="columns">{children}</div>
         </div>
       </div>
     </div>
+  );
+}
+
+/** Turns every sound on or off. */
+function Music() {
+  const [on, setOn] = useState(soundOn);
+  const flip = () => {
+    setSound(!on);
+    setOn(!on);
+  };
+  return (
+    <button className="lcd music" aria-pressed={on} onClick={flip}>
+      ♪ {on ? "ON" : "OFF"}
+    </button>
   );
 }
 
@@ -389,6 +405,11 @@ export function Table(props: TableProps) {
   const looked = beat === "call" && look?.call === opened;
   const looking = looked && look.on;
   const onLook = beat === "call" && !looking ? () => setLook({ call: opened, on: true }) : undefined;
+  // The Banker comes in with his call, and again each time the player looks away and back.
+  useEffect(() => {
+    const ids = sounds(scene, beat, looked).map(([effect, ms]) => setTimeout(play, ms, effect));
+    return () => ids.forEach(clearTimeout);
+  }, [beat, looking]);
   const toCall = [3, 5, 6].find((n) => n > opened)! - opened;
 
   const retry = onRetry && (beat === "opening" || beat === "shaking") && (
@@ -414,7 +435,10 @@ export function Table(props: TableProps) {
       lcd={duel ? <div className="lcd"><Hop>{finalLcd}</Hop></div> : <Bolts left={3 - calls(scene)} />}
     >
       {lobby ? (
-        <Board round={lobby.round} seat={dealt(seat) ? seat : undefined} mine={lobby.mine} can={lobby.can} onBox={lobby.onPick} head={lobby.head} sub={lobby.sub} lcd="☎ 3 TO NEXT CALL">
+        <Board round={lobby.round} seat={dealt(seat) ? seat : undefined} mine={lobby.mine} can={lobby.can} onBox={(i) => {
+            play("click");
+            lobby.onPick(i);
+          }} head={lobby.head} sub={lobby.sub} lcd="☎ 3 TO NEXT CALL">
           {lobby.acts}
         </Board>
       ) : alone ? (
@@ -471,6 +495,10 @@ type Screen = TableProps & { scene: Scene };
 // The Banker's call
 
 function Chat({ scene, declined, busy, onAnswer, onLook, ...rest }: Screen & { declined: number[]; onLook?: () => void }) {
+  const answer = (take: boolean) => {
+    play(take ? "deal" : "nodeal");
+    onAnswer(take);
+  };
   const { beat, seat, box, mine } = scene;
   const offer = deal.offerCents(seat);
   if (offer === undefined) return null;
@@ -482,7 +510,7 @@ function Chat({ scene, declined, busy, onAnswer, onLook, ...rest }: Screen & { d
   // 15 segments from $0.25 to $15.
   const lit = SEGMENTS.filter((_, i) => 25 + (i * 1475) / 14 <= offer).length;
   return (
-    <section className="chat" inert={!onLook && !sold} aria-label="The Banker’s call">
+    <section className="chat" inert={!onLook && !sold} aria-label="The Banker’s call" style={vars({ "--offer": `${OFFER_MS}ms` })}>
       <div className="who">
         <Mug size={44} />
         <div>
@@ -505,13 +533,13 @@ function Chat({ scene, declined, busy, onAnswer, onLook, ...rest }: Screen & { d
         <>
           <Bolts left={3 - call} inChat />
           {last !== undefined && <div className="phone said">You said no deal to {usd(last)}.</div>}
-          <span className="bb" style={vars({ "--at": ".45s" })}>
+          <span className="bb" style={vars({ "--at": `${BUBBLES_MS[0]}ms` })}>
             {first}
           </span>
-          <span className="bb me" style={vars({ "--at": ".8s" })}>
+          <span className="bb me" style={vars({ "--at": `${BUBBLES_MS[1]}ms` })}>
             Just say a number.
           </span>
-          <span className="bb" style={vars({ "--at": "1.15s" })}>
+          <span className="bb" style={vars({ "--at": `${BUBBLES_MS[2]}ms` })}>
             {second}
           </span>
           <div className="offer">
@@ -543,16 +571,16 @@ function Chat({ scene, declined, busy, onAnswer, onLook, ...rest }: Screen & { d
             </div>
           </div>
           <Stickers left={left} board={seat.board} monograms />
-          <div className="bb phone typing" role="img" aria-label="The Banker is typing" style={vars({ "--at": "1.2s" })}>
+          <div className="bb phone typing" role="img" aria-label="The Banker is typing" style={vars({ "--at": "calc(var(--offer) - .3s)" })}>
             {[0, 1, 2].map((i) => (
               <i key={i} style={vars({ "--i": i })} />
             ))}
           </div>
           <div className="pinned">
-            <button className="btn" disabled={busy} onClick={() => onAnswer(true)}>
+            <button className="btn" disabled={busy} onClick={() => answer(true)}>
               DEAL · TAKE {usd(offer)}
             </button>
-            <button className="btn red" disabled={busy} onClick={() => onAnswer(false)}>
+            <button className="btn red" disabled={busy} onClick={() => answer(false)}>
               NO DEAL · KEEP BOX {boxNo(mine)}
             </button>
             <button className="link phone look-link" onClick={onLook}>
@@ -585,11 +613,17 @@ function Stickers({ left, board, monograms }: { left: number[]; board: number[];
 // ---------------------------------------------------------------------------
 // Keep or swap
 
-/** The two boxes left at the end, and the two prizes they share. */
-function finalTwo({ seat, box, mine }: Scene) {
-  const other = seat.boxes.findIndex((slot, i) => i !== mine && (slot === deal.HIDDEN || i === box));
-  const known = seat.boxes.filter((_, i) => i !== mine && i !== other);
-  return { other, pair: slots.filter((slot) => !known.includes(slot)) };
+/** The sounds a beat makes, each with when it starts in ms. A prize that beats the $5 going is an ouch. */
+function sounds(scene: Scene, beat: Beat, looked: boolean): [Effect, number][] {
+  // The gunshots land with the slams, the first of which hits 170ms in.
+  if (beat === "stock") return [["entry", 170]];
+  if (beat === "ring") return [["call", 0]];
+  // Back from a look at the board, the call is as it was left, so only the Banker comes back in.
+  if (beat === "call" && looked) return [["banker", 0]];
+  if (beat === "call") return [["banker", 0], ...BUBBLES_MS.map((ms): [Effect, number] => ["chat", ms]), ["offer", OFFER_MS]];
+  if (beat === "land") return [[beatsEntry(scene.seat.boxes[scene.box!]) ? "lose" : "win", 0]];
+  if (beat === "reveal") return [[outcome(scene).good ? "win" : "lose", 0]];
+  return [];
 }
 
 /** Once drawn: what the player won, what they left, and how it compares. */

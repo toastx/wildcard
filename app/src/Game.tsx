@@ -1,4 +1,4 @@
-// The Joker's Hand table: draws one scene of a round. It sends nothing itself,
+// The Wildcard table: draws one scene of a round. It sends nothing itself,
 // so demo.tsx can run the same screens on a made-up round.
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
@@ -93,7 +93,7 @@ function Room({ beat, duel, tagline, lcd, children }: RoomProps) {
           <header className="top">
             <span className="emblem" aria-hidden="true" />
             <div className="title">
-              <h1 className="px sh3">Joker’s Hand</h1>
+              <h1 className="px sh3">Wildcard</h1>
               <div className="px">{tagline}</div>
             </div>
             {lcd}

@@ -1,4 +1,4 @@
-//! Deal or No Deal against a banker program, played on a MagicBlock Ephemeral Rollup.
+//! Wildcard against a banker program, played on a MagicBlock Ephemeral Rollup.
 //!
 //! This file is the entrypoint: it lists the instructions and hands each one on.
 //! - `seat`: the player's seat account, opening it and delegating it

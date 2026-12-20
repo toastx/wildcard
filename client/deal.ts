@@ -71,7 +71,7 @@ export const identityPda = () => pda([Buffer.from("identity")]);
 export const operatorMessage = (player: PublicKey) =>
   new TextEncoder().encode(
     [
-      "Deal or No Deal",
+      "Wildcard",
       "Sign to create the key that plays your rounds. This moves no funds.",
       `program: ${PROGRAM_ID.toBase58()}`,
       `seat: ${seatPda(player).toBase58()}`,

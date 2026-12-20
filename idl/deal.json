@@ -4,7 +4,7 @@
     "name": "deal",
     "version": "0.1.0",
     "spec": "0.1.0",
-    "description": "Deal or No Deal against a banker program, played on a MagicBlock Ephemeral Rollup"
+    "description": "Wildcard against a banker program, played on a MagicBlock Ephemeral Rollup"
   },
   "instructions": [
     {

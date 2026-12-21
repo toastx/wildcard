@@ -62,7 +62,7 @@ a:hover, .link:hover { color: var(--cream); }
 .bb.me { align-self: flex-end; background-color: var(--gold); transform-origin: 100% 100%; }
 .hop b { display: inline-block; font-weight: inherit; white-space: pre; animation: hop .7s var(--boing) backwards; animation-delay: calc(var(--i) * 28ms); }
 .hop > span { white-space: nowrap; }
-.err { position: fixed; z-index: 30; left: 50%; bottom: 20px; translate: -50% 0; width: max-content; max-width: min(640px, 90vw); box-sizing: border-box; padding: 10px 14px; font: 15px/1.4 "Pixelify Sans", sans-serif; color: #FF8A7A; overflow-wrap: anywhere; animation: pop .6s var(--boing) backwards; }
+.err { position: fixed; z-index: 30; left: 50%; bottom: 20px; translate: -50% 0; width: max-content; max-width: min(640px, 90vw); box-sizing: border-box; padding: 10px 14px; font: 15px/1.4 "Pixelify Sans", sans-serif; font-variant-ligatures: none; color: #FF8A7A; overflow-wrap: anywhere; animation: pop .6s var(--boing) backwards; }
 .flecks { position: fixed; left: 0; top: 0; z-index: 40; pointer-events: none; image-rendering: pixelated; }
 
 /* ---- Loading ---- */
@@ -197,7 +197,7 @@ a:hover, .link:hover { color: var(--cream); }
 .contract p { margin: 6px 0 0; font-size: 15px; color: #3A3F3A; }
 .contract label { display: block; margin: 24px 0 6px; font-size: 11px; letter-spacing: .12em; color: #5E584B; }
 .namebox { position: relative; }
-.namebox input { box-sizing: border-box; width: 100%; height: 54px; padding: 0 74px 0 14px; border: 3px solid #1A1F1F; border-radius: 0; background: #F2EAD7; box-shadow: inset 4px 4px 0 rgba(14,20,20,.1); color: #1A1F1F; font: 20px "Pixelify Sans", sans-serif; }
+.namebox input { box-sizing: border-box; width: 100%; height: 54px; padding: 0 74px 0 14px; border: 3px solid #1A1F1F; border-radius: 0; background: #F2EAD7; box-shadow: inset 4px 4px 0 rgba(14,20,20,.1); color: #1A1F1F; font: 20px "Pixelify Sans", sans-serif; font-variant-ligatures: none; }
 .namebox input:focus-visible { outline-color: var(--gold); outline-offset: 0; }
 .namebox .px { position: absolute; right: 14px; top: 20px; font-size: 11px; color: #5E584B; }
 .contract .ok { min-height: 21px; font-size: 14px; color: #1F5E3E; }
@@ -207,7 +207,7 @@ a:hover, .link:hover { color: var(--cream); }
 .contract .ink { display: block; animation: ink .9s linear backwards; }
 .contract .later { font-size: 13px; color: #5E584B; margin-top: 14px; }
 .rename { width: 100vw; height: 100vh; max-height: none; background: none; }
-.rename > .link { position: fixed; left: 38px; bottom: 22px; font: 15px "Pixelify Sans", sans-serif; }
+.rename > .link { position: fixed; left: 38px; bottom: 22px; font: 15px "Pixelify Sans", sans-serif; font-variant-ligatures: none; }
 .duel .paper .head { padding: 16px 16px 10px; }
 .duel .row { padding: 9px 14px; }
 .duel .row .lg { width: 30px; height: 30px; font-size: 12px; }
@@ -509,7 +509,7 @@ dialog.paper .row .val { min-width: 0; }
   .pcard { width: 46px; height: 64px; flex: none; border: 3px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 10px; }
   .pcard.huge { align-self: center; width: 170px; height: 234px; border-width: 4px; box-shadow: 5px 5px 0 var(--ink); margin: 8px 0; rotate: -2deg; font-size: 28px; animation: slam .8s backwards; }
   .pcard .lg { width: 58px; height: 58px; font-size: 20px; }
-  .pcard .asset { font: 600 19px "Pixelify Sans", sans-serif; }
+  .pcard .asset { font: 600 19px "Pixelify Sans", sans-serif; font-variant-ligatures: none; }
   .presult .profit { align-self: center; border: 3px solid var(--ink); animation: stamp .7s .5s var(--boing) backwards; }
   .leftbox { display: flex; align-items: center; gap: 12px; background: #1D2828; border: 3px solid var(--ink); padding: 10px 12px; }
   .leftbox .label { font-size: 10px; letter-spacing: .12em; }

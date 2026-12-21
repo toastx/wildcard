@@ -6,6 +6,7 @@ import "@solana/wallet-adapter-react-ui/styles.css";
 import * as deal from "../../client/deal.ts";
 import { EMPTY, Table } from "./Game.tsx";
 import { boxNo } from "./labels.ts";
+import { Loading } from "./Loading.tsx";
 import { Odds, Rounds } from "./Sheets.tsx";
 
 export default function App() {
@@ -57,6 +58,8 @@ function Game() {
   /** Counts deals. Fresh cards are dealt each time it changes, and at no other time. */
   const [hand, setHand] = useState(0);
   const dealAgain = () => setHand((n) => n + 1);
+  /** The hand on the table when the loading screen lifted. */
+  const [firstHand, setFirstHand] = useState<number>();
   const [paper, setPaper] = useState<"rounds" | "odds">();
   const [busyNow, setBusyNow] = useState(false);
   const [settleFailed, setSettleFailed] = useState(false);
@@ -310,10 +313,14 @@ function Game() {
   // Paying needs no key, so a finished round shows its result either way.
   const playing = !choosing && seat !== undefined && (operator !== undefined || stage === "paying" || stage === "buy");
   const locked = !choosing && seat !== undefined;
+  if (firstHand === undefined) {
+    return <Loading ready={!wallet.connecting && (!player || loaded || error !== "")} onDone={() => setFirstHand(hand)} />;
+  }
   return (
     <>
       <Table
         key={hand}
+        laid={hand === firstHand}
         seat={locked ? seat : EMPTY}
         lobby={
           playing

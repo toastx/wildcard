@@ -337,6 +337,8 @@ export const EMPTY: deal.Seat = {
 };
 
 export interface TableProps {
+  /** The cards are on the table already, so they are not dealt in. */
+  laid?: boolean;
   lobby?: Lobby;
   /** The seat as the chain has it, or `EMPTY`. */
   seat: deal.Seat;
@@ -402,6 +404,9 @@ export function Table(props: TableProps) {
   const opened = deal.opened(seat);
   const over = beat === "won" || beat === "left";
   const duel = over || ["final", "moving", "shaking", "reveal"].includes(beat);
+  // Only for the screen it opens on. The final two are dealt when a round gets there.
+  const [opensOn] = useState(duel);
+  const laid = props.laid && duel === opensOn;
   const looked = beat === "call" && look?.call === opened;
   const looking = looked && look.on;
   const onLook = beat === "call" && !looking ? () => setLook({ call: opened, on: true }) : undefined;
@@ -430,7 +435,7 @@ export function Table(props: TableProps) {
   return (
     <Room
       duel={duel}
-      beat={looking ? "look" : looked ? `${beat} returned` : beat}
+      beat={`${looking ? "look" : looked ? `${beat} returned` : beat} ${laid ? "laid" : ""}`}
       tagline={duel ? `ROUND ${round} · THE LAST TWO BOXES` : TAGLINE}
       lcd={duel ? <div className="lcd"><Hop>{finalLcd}</Hop></div> : <Bolts left={3 - calls(scene)} />}
     >

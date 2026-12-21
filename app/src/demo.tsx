@@ -12,6 +12,7 @@ import fixture from "../../scripts/fair-round.json";
 import "./style.css";
 import { Replay } from "./Fairness.tsx";
 import { EMPTY, Table } from "./Game.tsx";
+import { Loading } from "./Loading.tsx";
 import { ASSET_LABELS, boxNo } from "./labels.ts";
 import { Odds } from "./Sheets.tsx";
 
@@ -47,6 +48,7 @@ function Demo() {
   const [asked, setAsked] = useState<number>();
   const [paid, setPaid] = useState(false);
   const [odds, setOdds] = useState(false);
+  const [loading, setLoading] = useState(!query.has("still"));
 
   const win = (next: deal.Seat) => {
     setSeat(next);
@@ -82,10 +84,12 @@ function Demo() {
       setSeat({ ...sample([], { kind: "Choose" }, pick), round });
     }, 1200);
   };
+  if (loading) return <Loading ready onDone={() => setLoading(false)} />;
   return (
     <>
       <Table
         key={round}
+        laid={round === 2}
         lobby={
           seat !== EMPTY
             ? undefined

@@ -63,6 +63,22 @@ a:hover, .link:hover { color: var(--cream); }
 .err { position: fixed; z-index: 30; left: 50%; bottom: 20px; translate: -50% 0; width: max-content; max-width: min(640px, 90vw); box-sizing: border-box; padding: 10px 14px; font: 15px/1.4 "Pixelify Sans", sans-serif; color: #FF8A7A; overflow-wrap: anywhere; animation: pop .6s var(--boing) backwards; }
 .flecks { position: fixed; left: 0; top: 0; z-index: 40; pointer-events: none; image-rendering: pixelated; }
 
+/* ---- Loading ---- */
+/* Drawn at 1280 x 800, where --u is one pixel. */
+.loading { --u: max(min(100vw / 1280, 100vh / 800), .64px); position: fixed; inset: 0; overflow: hidden; background: var(--ink); color: var(--cream); }
+.loading > * { position: absolute; left: 50%; translate: -50% -50%; }
+.loading .beam { top: 0; translate: -50% 0; width: calc(610 * var(--u)); height: calc(540 * var(--u)); background: linear-gradient(rgba(222,226,206,.13), transparent); clip-path: polygon(38% 0, 62% 0, 100% 100%, 0 100%); }
+.loading::before { content: ""; position: absolute; z-index: 1; left: 50%; top: 0; translate: -50% 0; width: calc(150 * var(--u)); height: calc(5 * var(--u)); background: #E9E2CF; }
+.loading .name { top: 31.5%; display: flex; align-items: center; gap: calc(24 * var(--u)); }
+.loading .emblem { display: block; box-sizing: border-box; width: calc(46 * var(--u)); height: calc(60 * var(--u)); }
+.loading h1 { margin: 0; font-size: calc(48 * var(--u)); font-weight: 400; line-height: 1; letter-spacing: .16em; margin-right: -.16em; text-shadow: calc(4 * var(--u)) calc(4 * var(--u)) 0 #000; }
+.loading .bar { top: 57.25%; box-sizing: border-box; display: flex; gap: calc(3 * var(--u)); width: calc(454 * var(--u)); height: calc(22 * var(--u)); padding: calc(3 * var(--u)); background: #0E1E15; border: 2px solid #273B2E; }
+.loading .bar i { flex: 1; background: #1A2C21; }
+.loading .bar .on { background: var(--green); box-shadow: 0 0 6px rgba(156,240,168,.45); }
+/* The table the bar opens on is already laid: nothing flies in. */
+.laid .holder, .laid .dealt { animation: none; }
+@starting-style { .laid .dock .paper { transform: rotate(.6deg); } }
+
 /* ---- Board ---- */
 .hand { flex: 999 1 640px; min-width: 0; position: relative; transition: filter .5s; }
 .hand > .pn { height: 100%; box-sizing: border-box; }

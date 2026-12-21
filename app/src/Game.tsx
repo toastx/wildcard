@@ -70,7 +70,7 @@ const Bolt = ({ className, width, height }: { className: string; width: number; 
  */
 const Bolts = ({ left, inChat = false }: { left: number; inChat?: boolean }) => (
   <div className={`lcd ${inChat ? "phone" : "bolts"}`} role="img" aria-label={inChat ? `Offers left after this one: ${left}` : `Offers left: ${left}`}>
-    OFFERS LEFT
+    <span className={inChat ? "" : "desk"}>OFFERS LEFT</span>
     <span className="bolts-row">
       {[0, 1, 2].map((i) => {
         const on = inChat ? i >= 2 - left : i < left;
@@ -87,11 +87,13 @@ interface RoomProps {
   lcd: ReactNode;
   /** Over another room, which has the sound switch already. */
   popup?: boolean;
+  /** Opens how to play. */
+  onHelp?: () => void;
   children: ReactNode;
 }
 
 /** The card room around every screen: lamp, header, and the stage it all sits on. */
-export function Room({ beat, duel, lcd, popup, children }: RoomProps) {
+export function Room({ beat, duel, lcd, popup, onHelp, children }: RoomProps) {
   return (
     <div className="room" onPointerMove={lean}>
       <div className="haze" aria-hidden="true" />
@@ -106,6 +108,11 @@ export function Room({ beat, duel, lcd, popup, children }: RoomProps) {
             <h1 className="px sh3">Wildcard</h1>
             {lcd}
             {!popup && <Music />}
+            {onHelp && (
+              <button className="lcd info" aria-label="How to play" title="How to play" onClick={onHelp}>
+                i
+              </button>
+            )}
           </header>
           <div className="columns">{children}</div>
         </div>
@@ -353,6 +360,7 @@ export interface TableProps {
   /** The name the player signs with. */
   name: string;
   onRename: () => void;
+  onHelp: () => void;
   /** The cards are on the table already, so they are not dealt in. */
   laid?: boolean;
   lobby?: Lobby;
@@ -450,6 +458,7 @@ export function Table(props: TableProps) {
   return (
     <Room
       duel={duel}
+      onHelp={props.onHelp}
       beat={`${looking ? "look" : looked ? `${beat} returned` : beat} ${laid ? "laid" : ""}`}
       lcd={duel ? <div className="lcd"><Hop>{finalLcd}</Hop></div> : <Bolts left={3 - calls(scene)} />}
     >

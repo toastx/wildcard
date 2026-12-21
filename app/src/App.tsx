@@ -7,7 +7,7 @@ import * as deal from "../../client/deal.ts";
 import { EMPTY, Table } from "./Game.tsx";
 import { boxNo } from "./labels.ts";
 import { Loading } from "./Loading.tsx";
-import { Odds, Rounds } from "./Sheets.tsx";
+import { HowTo, Odds, Rounds } from "./Sheets.tsx";
 import { Rename, Sign, useName } from "./Sign.tsx";
 
 export default function App() {
@@ -63,7 +63,7 @@ function Game() {
   const [firstHand, setFirstHand] = useState<number>();
   const [name, setName] = useName();
   const [renaming, setRenaming] = useState(false);
-  const [paper, setPaper] = useState<"rounds" | "odds">();
+  const [paper, setPaper] = useState<"rounds" | "odds" | "help">();
   const [busyNow, setBusyNow] = useState(false);
   const [settleFailed, setSettleFailed] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -319,7 +319,13 @@ function Game() {
   if (firstHand === undefined) {
     return <Loading ready={!wallet.connecting && (!player || loaded || error !== "")} onDone={() => setFirstHand(hand)} />;
   }
-  if (!name) return <Sign onSign={setName} />;
+  if (!name) {
+    const onSign = (first: string) => {
+      setName(first);
+      setPaper("help");
+    };
+    return <Sign onSign={onSign} />;
+  }
   return (
     <>
       <Table
@@ -327,6 +333,7 @@ function Game() {
         laid={hand === firstHand}
         name={name}
         onRename={() => setRenaming(true)}
+        onHelp={() => setPaper("help")}
         seat={locked ? seat : EMPTY}
         lobby={
           playing
@@ -381,6 +388,7 @@ function Game() {
       {renaming && <Rename {...{ name, setName }} onClose={() => setRenaming(false)} />}
       {paper === "rounds" && player && <Rounds {...{ player, base, er, ledger, rounds }} onClose={() => setPaper(undefined)} />}
       {paper === "odds" && <Odds seat={choosing ? undefined : seat} vaultUsdc={vaultUsdc} onClose={() => setPaper(undefined)} />}
+      {paper === "help" && <HowTo onClose={() => setPaper(undefined)} />}
       {error && (
         <div className="pn err" role="alert">
           {error}

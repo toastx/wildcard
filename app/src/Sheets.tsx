@@ -5,12 +5,12 @@ import * as deal from "../../client/deal.ts";
 import { Fairness } from "./Fairness.tsx";
 import { payoutLabel, usd } from "./labels.ts";
 
-function Paper({ over, name, onClose, children }: { over: string; name: string; onClose: () => void; children: ReactNode }) {
+function Paper({ over, name, onClose, children }: { over?: string; name: string; onClose: () => void; children: ReactNode }) {
   return (
     <dialog className="paper" aria-label={name} ref={(d) => void (d && !d.open && d.showModal())} onClose={onClose}>
       <div className="head">
         <div>
-          <div className="px over">{over}</div>
+          {over && <div className="px over">{over}</div>}
           <div className="px name">{name}</div>
         </div>
         <button className="close" aria-label="Close" onClick={onClose}>
@@ -21,6 +21,40 @@ function Paper({ over, name, onClose, children }: { over: string; name: string; 
     </dialog>
   );
 }
+
+const STEPS = [
+  ["Pick a box", "It costs $5 and stays sealed until the end."],
+  ["Open the others", "Every prize you find is out of play. You want to find the small ones."],
+  ["Take the call", "After 3, 5 and 6 boxes, the Banker offers you money. Deal takes it and ends the round. No deal plays on."],
+  ["Keep or swap", "With two boxes left, open yours or the other one."],
+  ["Get paid", "What you win goes straight to your wallet."],
+];
+
+export const HowTo = ({ onClose }: { onClose: () => void }) => (
+  <Paper name="How to play." onClose={onClose}>
+    <ol className="steps">
+      {STEPS.map(([title, text], i) => (
+        <li key={title} className="row">
+          <span className="lg" aria-hidden="true">
+            {i + 1}
+          </span>
+          <div>
+            <b>{title}</b>
+            {text}
+          </div>
+        </li>
+      ))}
+    </ol>
+    <div className="small">
+      On the payout sheet, <b className="more">green</b> prizes are worth more than your $5 and <b className="less">red</b> ones less. The game runs on Solana devnet with mock USDC, not real money.
+    </div>
+    <div className="gotit">
+      <button className="btn" onClick={onClose}>
+        GOT IT
+      </button>
+    </div>
+  </Paper>
+);
 
 const Line = ({ name, value }: { name: string; value: string }) => (
   <li className="row">

@@ -14,7 +14,7 @@ import { Replay } from "./Fairness.tsx";
 import { EMPTY, Table } from "./Game.tsx";
 import { Loading } from "./Loading.tsx";
 import { ASSET_LABELS, boxNo } from "./labels.ts";
-import { Odds } from "./Sheets.tsx";
+import { HowTo, Odds } from "./Sheets.tsx";
 import { Rename, Sign, useName } from "./Sign.tsx";
 
 const query = new URLSearchParams(location.search);
@@ -50,6 +50,7 @@ function Demo() {
   const [paid, setPaid] = useState(false);
   const [odds, setOdds] = useState(false);
   const [name = query.has("still") ? "toassst" : "", setName] = useName();
+  const [help, setHelp] = useState(!name);
   const [renaming, setRenaming] = useState(false);
   const [loading, setLoading] = useState(!query.has("still"));
 
@@ -96,6 +97,7 @@ function Demo() {
         laid={round === 2}
         name={name}
         onRename={() => setRenaming(true)}
+        onHelp={() => setHelp(true)}
         lobby={
           seat !== EMPTY
             ? undefined
@@ -127,6 +129,7 @@ function Demo() {
         onCollect={() => setPaid(true)}
       />
       {renaming && <Rename {...{ name, setName }} onClose={() => setRenaming(false)} />}
+      {help && <HowTo onClose={() => setHelp(false)} />}
       {odds && <Odds seat={seat} onClose={() => setOdds(false)} />}
     </>
   );

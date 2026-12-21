@@ -12,6 +12,8 @@ const TILT = [-2, 4, 0, -3, -1, -1, 3, 2];
 const SEGMENTS = ["#4EA86A", "#65AA64", "#7DAB5D", "#94AD57", "#ACAE50", "#C3B04A", "#DBB143", "#F2B33D", "#ECA43D", "#E6943E", "#E0853E", "#DB753E", "#D5663E", "#CF563F", "#C9473F"];
 const vars = (v: Record<`--${string}`, string | number>) => v as CSSProperties;
 const slots = [...Array(deal.BOXES).keys()];
+/** Colors a prize by whether it is worth more than the $5 paid. */
+const worth = (slot: number) => (beatsEntry(slot) ? "high" : "low");
 
 // ---------------------------------------------------------------------------
 // Small pieces
@@ -75,13 +77,12 @@ interface RoomProps {
   /** Class names for the stage: the beat, and how the call is being looked at. */
   beat: string;
   duel?: boolean;
-  tagline: string;
   lcd: ReactNode;
   children: ReactNode;
 }
 
 /** The card room around every screen: lamp, header, and the stage it all sits on. */
-function Room({ beat, duel, tagline, lcd, children }: RoomProps) {
+function Room({ beat, duel, lcd, children }: RoomProps) {
   return (
     <div className="room" onPointerMove={lean}>
       <div className="haze" aria-hidden="true" />
@@ -93,10 +94,7 @@ function Room({ beat, duel, tagline, lcd, children }: RoomProps) {
         <div className="column">
           <header className="top">
             <span className="emblem" aria-hidden="true" />
-            <div className="title">
-              <h1 className="px sh3">Wildcard</h1>
-              <div className="px">{tagline}</div>
-            </div>
+            <h1 className="px sh3">Wildcard</h1>
             {lcd}
             <Music />
           </header>
@@ -120,8 +118,6 @@ function Music() {
     </button>
   );
 }
-
-const TAGLINE = "PIXEL CARDS · A SMOKY CARD-ROOM, ONE LAMP OVERHEAD";
 
 // ---------------------------------------------------------------------------
 // The board
@@ -150,8 +146,8 @@ function Board({ round, seat, mine, live, beat = "board", can, onBox, onLook, he
     <div className="hand">
       <main className="pn board-panel">
         <div className="px strip">
-          <span>● THE HAND</span>
-          <span>ROUND {String(round).padStart(2, "0")} / $5 ENTRY</span>
+          <span>ROUND {String(round).padStart(2, "0")}</span>
+          <span>$5 ENTRY</span>
         </div>
         <div className="felt">
           <div className="heading">
@@ -260,17 +256,14 @@ function Sheet({ seat, declined, hidden, landing, onOdds }: SheetProps) {
         <path d="M3 1H6V2H3ZM1 2H2V17H1ZM2 17H7V18H2ZM7 16H8V17H7Z" fill="#5B6266" />
       </svg>
       <div className="head">
-        <div>
-          <div className="px over">THE PAYOUT SHEET</div>
-          <div className="px name">What’s still in.</div>
-        </div>
+        <div className="px name">What’s still in.</div>
         <span className="px count">{left.length} IN PLAY</span>
       </div>
       <ul>
         {slots.map((slot) => {
           const { name, abbr, value } = prize(slot, seat?.board);
           return left.includes(slot) ? (
-            <li key={slot} className="row" style={vars({ "--i": slot })}>
+            <li key={slot} className={`row ${worth(slot)}`} style={vars({ "--i": slot })}>
               {landing && (
                 <span className="old" aria-hidden="true">
                   <Monogram>{prize(slot).abbr}</Monogram>
@@ -280,7 +273,6 @@ function Sheet({ seat, declined, hidden, landing, onOdds }: SheetProps) {
               <Monogram>{abbr}</Monogram>
               <span className="nm">{name}</span>
               <span className="val">{value}</span>
-              <span className="up">{beatsEntry(slot) && "▲"}</span>
             </li>
           ) : (
             <li key={slot} className="row gone">
@@ -292,13 +284,14 @@ function Sheet({ seat, declined, hidden, landing, onOdds }: SheetProps) {
               <span className="val">
                 <s>{value}</s>
               </span>
-              <span className="up" />
             </li>
           );
         })}
       </ul>
       <div className="small">
-        ▲ Beats the $5 entry · <button className="link" onClick={onOdds}>odds</button>
+        <button className="link" onClick={onOdds}>
+          Odds
+        </button>
         {declined.length > 0 && (
           <>
             <br />
@@ -400,7 +393,6 @@ export function Table(props: TableProps) {
   /** The call last set aside, by boxes opened, and whether it still is. */
   const [look, setLook] = useState<{ call: number; on: boolean }>();
 
-  const round = String(seat.round).padStart(2, "0");
   const opened = deal.opened(seat);
   const over = beat === "won" || beat === "left";
   const duel = over || ["final", "moving", "shaking", "reveal"].includes(beat);
@@ -436,7 +428,6 @@ export function Table(props: TableProps) {
     <Room
       duel={duel}
       beat={`${looking ? "look" : looked ? `${beat} returned` : beat} ${laid ? "laid" : ""}`}
-      tagline={duel ? `ROUND ${round} · THE LAST TWO BOXES` : TAGLINE}
       lcd={duel ? <div className="lcd"><Hop>{finalLcd}</Hop></div> : <Bolts left={3 - calls(scene)} />}
     >
       {lobby ? (
@@ -550,7 +541,7 @@ function Chat({ scene, declined, busy, onAnswer, onLook, ...rest }: Screen & { d
           <div className="offer">
             <div className="px corner">
               <span>OFFER {boxNo(call - 1)}</span>
-              <span>{onYourFive(offer - deal.ENTRY_CENTS)}</span>
+              <span className={`profit ${offer < deal.ENTRY_CENTS ? "down" : ""}`}>{onYourFive(offer - deal.ENTRY_CENTS)}</span>
             </div>
             <div className="px price">
               <Hop>{usd(offer)}</Hop>
@@ -718,7 +709,7 @@ function FinalTwo({ scene, busy, onOpen, children }: { scene: Scene; busy: boole
     <div className="hand">
       <main className="pn">
         <div className="px strip">
-          <span>● THE FINAL TWO</span>
+          <span>ROUND {String(seat.round).padStart(2, "0")}</span>
           <span>NO MORE OFFERS</span>
         </div>
         <div className="headline">
@@ -779,20 +770,16 @@ function FinalTwo({ scene, busy, onOpen, children }: { scene: Scene; busy: boole
 
 function FinalSheet({ scene, declined }: { scene: Scene; declined: number[] }) {
   const { pair } = finalTwo(scene);
-  const beating = pair.filter(beatsEntry).length;
   return (
     <aside className="paper" inert={scene.beat === "won" || scene.beat === "left"}>
       <div className="head">
-        <div>
-          <div className="px over">THE PAYOUT SHEET</div>
-          <div className="px name">The final two.</div>
-        </div>
+        <div className="px name">The final two.</div>
       </div>
       <ul>
         {pair.map((slot) => {
           const { name, abbr, value } = prize(slot, scene.seat.board);
           return (
-            <li key={slot} className="row">
+            <li key={slot} className={`row ${worth(slot)}`}>
               <Monogram>{abbr}</Monogram>
               <span className="nm">{name}</span>
               <span className="val">{value}</span>
@@ -801,7 +788,7 @@ function FinalSheet({ scene, declined }: { scene: Scene; declined: number[] }) {
         })}
       </ul>
       <div className="small">
-        {["Neither beats", "One beats", "Both beat"][beating]} your $5. One of them is already in box {boxNo(scene.mine)}.
+        One of them is already in box {boxNo(scene.mine)}.
         {declined.length > 0 && (
           <>
             <br />

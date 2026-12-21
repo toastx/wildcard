@@ -1,8 +1,8 @@
 import * as deal from "../../client/deal.ts";
 
 export const usd = (cents: number) => `${cents < 0 ? "-" : ""}$${(Math.abs(cents) / 100).toFixed(2)}`;
-/** A gain or a loss against the entry, marked by shape as well as sign. */
-export const onYourFive = (cents: number) => `${cents < 0 ? "▼ -" : "▲ +"}${usd(Math.abs(cents))} ON YOUR $5`;
+/** A gain or a loss against the entry. */
+export const onYourFive = (cents: number) => `${cents < 0 ? "-" : "+"}${usd(Math.abs(cents))} ON YOUR $5`;
 export const boxNo = (i: number) => String(i + 1).padStart(2, "0");
 export const beatsEntry = (slot: number) => deal.PRIZE_CENTS[slot] > deal.ENTRY_CENTS;
 

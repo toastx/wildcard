@@ -2,6 +2,7 @@
 @font-face { font-family: "Silkscreen"; src: url("./fonts/silkscreen.woff2") format("woff2"); }
 @font-face { font-family: "IBM Plex Mono"; font-weight: 500; src: url("./fonts/ibm-plex-mono-500.woff2") format("woff2"); }
 @font-face { font-family: "IBM Plex Mono"; font-weight: 700; src: url("./fonts/ibm-plex-mono-700.woff2") format("woff2"); }
+@font-face { font-family: "Mrs Saint Delafield"; src: url("./fonts/mrs-saint-delafield.woff2") format("woff2"); }
 
 :root {
   --ink: #0E1414;
@@ -166,7 +167,36 @@ a:hover, .link:hover { color: var(--cream); }
 .small { padding: 10px 14px; border-top: 2px dashed #B3AB94; font-size: 13px; color: #4A4539; line-height: 1.5; }
 .signed { padding: 4px 16px 16px; display: flex; align-items: flex-end; gap: 10px; }
 .signed .px { font-size: 10px; letter-spacing: .1em; color: #5E584B; }
-.signed i { flex: 1; border-bottom: 2px solid #1A1F1F; font-size: 18px; padding: 0 4px; color: #2A2F6B; }
+.signed i, .signed button { flex: 1; min-width: 0; height: 40px; border: 0; border-bottom: 2px solid #1A1F1F; background: none; padding: 0 6px; overflow: hidden; font: 34px/44px "Mrs Saint Delafield", cursive; text-align: left; white-space: nowrap; color: #2A2F6B; }
+.signed button { cursor: pointer; }
+.signed button:hover { color: #A8352E; }
+.terms { padding: 10px 16px 8px; border-top: 2px dashed #B3AB94; font-size: 13px; line-height: 1.45; color: #7A241F; }
+.small + .terms { margin-top: 2px; }
+.terms .px { font-size: 11px; letter-spacing: .12em; color: #A8352E; }
+.terms ol { margin: 4px 0 0; padding-left: 18px; }
+
+/* ---- Signing ---- */
+.stage.signing { --lamp: 50%; }
+.signing .columns { align-items: center; justify-content: center; }
+.says { position: absolute; left: 0; top: 296px; display: flex; gap: 10px; width: 300px; }
+.says .px { margin-bottom: 4px; font-size: 11px; letter-spacing: .1em; color: #A9B5AF; }
+.says .bb { display: block; max-width: none; overflow-wrap: anywhere; }
+.contract { position: relative; box-sizing: border-box; width: 518px; padding: 28px 30px 20px; transform: rotate(-1deg); animation: slap .7s var(--spring) backwards; }
+.contract h2 { margin: 0; font-size: 23px; font-weight: 400; }
+.contract p { margin: 6px 0 0; font-size: 15px; color: #3A3F3A; }
+.contract label { display: block; margin: 24px 0 6px; font-size: 11px; letter-spacing: .12em; color: #5E584B; }
+.namebox { position: relative; }
+.namebox input { box-sizing: border-box; width: 100%; height: 54px; padding: 0 74px 0 14px; border: 3px solid #1A1F1F; border-radius: 0; background: #F2EAD7; box-shadow: inset 4px 4px 0 rgba(14,20,20,.1); color: #1A1F1F; font: 20px "Pixelify Sans", sans-serif; }
+.namebox input:focus-visible { outline-color: var(--gold); outline-offset: 0; }
+.namebox .px { position: absolute; right: 14px; top: 20px; font-size: 11px; color: #5E584B; }
+.contract .ok { min-height: 21px; font-size: 14px; color: #1F5E3E; }
+.contract .signed { padding: 26px 0 18px; }
+.contract .signed i { height: 52px; font-size: 44px; line-height: 58px; }
+.contract .faint { opacity: .4; }
+.contract .ink { display: block; animation: ink .9s linear backwards; }
+.contract .later { font-size: 13px; color: #5E584B; margin-top: 14px; }
+.rename { width: 100vw; height: 100vh; max-height: none; background: none; }
+.rename > .link { position: fixed; left: 38px; bottom: 22px; font: 15px "Pixelify Sans", sans-serif; }
 .duel .paper .head { padding: 16px 16px 10px; }
 .duel .row { padding: 9px 14px; }
 .duel .row .lg { width: 30px; height: 30px; font-size: 12px; }
@@ -325,6 +355,7 @@ dialog.paper .row .val { min-width: 0; }
 .bx.new { animation: leap .7s var(--boing); }
 
 /* ---- Moves ---- */
+@keyframes ink { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
 @keyframes sway { 0%, 100% { rotate: -1deg } 50% { rotate: 1deg } }
 @keyframes swing { 0%, 100% { rotate: -1deg } 15% { rotate: 6deg } 38% { rotate: -5deg } 60% { rotate: 3.5deg } 80% { rotate: -2deg } }
 @keyframes emblem { 50% { transform: translateY(-2px) rotate(-2deg) } }
@@ -370,6 +401,10 @@ dialog.paper .row .val { min-width: 0; }
 
 /* ---- Phone ---- */
 @media (max-width: 999px) {
+  .signing .columns { justify-content: flex-start; align-items: stretch; }
+  .says { position: static; width: auto; }
+  .contract { width: auto; padding: 24px 18px 18px; }
+  .rename > .link { position: static; display: block; margin: 0 18px 22px; }
   .phone { display: flex; }
   .desk, .emblem { display: none; }
   .room { background-image: none; }

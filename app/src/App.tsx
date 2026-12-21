@@ -8,6 +8,7 @@ import { EMPTY, Table } from "./Game.tsx";
 import { boxNo } from "./labels.ts";
 import { Loading } from "./Loading.tsx";
 import { Odds, Rounds } from "./Sheets.tsx";
+import { Rename, Sign, useName } from "./Sign.tsx";
 
 export default function App() {
   return (
@@ -60,6 +61,8 @@ function Game() {
   const dealAgain = () => setHand((n) => n + 1);
   /** The hand on the table when the loading screen lifted. */
   const [firstHand, setFirstHand] = useState<number>();
+  const [name, setName] = useName();
+  const [renaming, setRenaming] = useState(false);
   const [paper, setPaper] = useState<"rounds" | "odds">();
   const [busyNow, setBusyNow] = useState(false);
   const [settleFailed, setSettleFailed] = useState(false);
@@ -316,11 +319,14 @@ function Game() {
   if (firstHand === undefined) {
     return <Loading ready={!wallet.connecting && (!player || loaded || error !== "")} onDone={() => setFirstHand(hand)} />;
   }
+  if (!name) return <Sign onSign={setName} />;
   return (
     <>
       <Table
         key={hand}
         laid={hand === firstHand}
+        name={name}
+        onRename={() => setRenaming(true)}
         seat={locked ? seat : EMPTY}
         lobby={
           playing
@@ -372,6 +378,7 @@ function Game() {
         onResend={phase?.kind === "Won" && settleFailed ? () => void settle() : undefined}
         onCollect={() => phase?.kind === "Settled" && collect(phase.payout)}
       />
+      {renaming && <Rename {...{ name, setName }} onClose={() => setRenaming(false)} />}
       {paper === "rounds" && player && <Rounds {...{ player, base, er, ledger, rounds }} onClose={() => setPaper(undefined)} />}
       {paper === "odds" && <Odds seat={choosing ? undefined : seat} vaultUsdc={vaultUsdc} onClose={() => setPaper(undefined)} />}
       {error && (

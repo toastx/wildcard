@@ -15,6 +15,7 @@ import { EMPTY, Table } from "./Game.tsx";
 import { Loading } from "./Loading.tsx";
 import { ASSET_LABELS, boxNo } from "./labels.ts";
 import { Odds } from "./Sheets.tsx";
+import { Rename, Sign, useName } from "./Sign.tsx";
 
 const query = new URLSearchParams(location.search);
 if (query.get("names") === "design") {
@@ -48,6 +49,8 @@ function Demo() {
   const [asked, setAsked] = useState<number>();
   const [paid, setPaid] = useState(false);
   const [odds, setOdds] = useState(false);
+  const [name = query.has("still") ? "toassst" : "", setName] = useName();
+  const [renaming, setRenaming] = useState(false);
   const [loading, setLoading] = useState(!query.has("still"));
 
   const win = (next: deal.Seat) => {
@@ -85,11 +88,14 @@ function Demo() {
     }, 1200);
   };
   if (loading) return <Loading ready onDone={() => setLoading(false)} />;
+  if (!name) return <Sign onSign={setName} />;
   return (
     <>
       <Table
         key={round}
         laid={round === 2}
+        name={name}
+        onRename={() => setRenaming(true)}
         lobby={
           seat !== EMPTY
             ? undefined
@@ -120,6 +126,7 @@ function Demo() {
         onOdds={() => setOdds(true)}
         onCollect={() => setPaid(true)}
       />
+      {renaming && <Rename {...{ name, setName }} onClose={() => setRenaming(false)} />}
       {odds && <Odds seat={seat} onClose={() => setOdds(false)} />}
     </>
   );

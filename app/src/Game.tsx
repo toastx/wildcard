@@ -43,11 +43,18 @@ const Monogram = ({ children }: { children: string }) => (
   </span>
 );
 
-const Mug = ({ size }: { size: number }) => (
+export const Mug = ({ size }: { size: number }) => (
   <svg className="mug" width={size} height={size} viewBox="0 0 13 13" shapeRendering="crispEdges" aria-hidden="true">
     <path d="M3 2H10V10H3ZM2 9H11V13H2Z" fill="#1E2626" />
     <path className="eye" d="M4 5H5V6H4ZM8 5H9V6H8Z" fill="#F2EAD7" />
     <path d="M5 11H8V13H5Z" fill="#C9473F" />
+  </svg>
+);
+
+export const Clip = () => (
+  <svg className="clip" width="18" height="40" viewBox="0 0 9 20" shapeRendering="crispEdges" aria-hidden="true">
+    <path d="M2 0H7V1H8V15H7V16H6V3H5V2H4V14H5V15H6V16H3V15H2Z" fill="#8E969A" />
+    <path d="M3 1H6V2H3ZM1 2H2V17H1ZM2 17H7V18H2ZM7 16H8V17H7Z" fill="#5B6266" />
   </svg>
 );
 
@@ -82,7 +89,7 @@ interface RoomProps {
 }
 
 /** The card room around every screen: lamp, header, and the stage it all sits on. */
-function Room({ beat, duel, lcd, children }: RoomProps) {
+export function Room({ beat, duel, lcd, children }: RoomProps) {
   return (
     <div className="room" onPointerMove={lean}>
       <div className="haze" aria-hidden="true" />
@@ -231,7 +238,7 @@ function Board({ round, seat, mine, live, beat = "board", can, onBox, onLook, he
   );
 }
 
-interface SheetProps {
+interface SheetProps extends Pick<TableProps, "name" | "onRename"> {
   seat?: deal.Seat;
   declined: number[];
   hidden?: boolean;
@@ -240,21 +247,32 @@ interface SheetProps {
   onOdds: () => void;
 }
 
-const Signed = () => (
-  <div className="signed">
-    <span className="px">SIGNED</span>
-    <i>you</i>
-  </div>
+/** What the player put their name to, and the name. Clicking it signs another. */
+const Signed = ({ name, onRename }: Pick<TableProps, "name" | "onRename">) => (
+  <>
+    <div className="terms">
+      <div className="px">YOU SIGNED THIS</div>
+      <ol>
+        <li>The Banker always collects.</li>
+        <li>No refunds. No mercy. No witnesses.</li>
+        <li>What you leave in the box is lost forever.</li>
+        <li>The house never forgets a name.</li>
+      </ol>
+    </div>
+    <div className="signed">
+      <span className="px">SIGNED</span>
+      <button aria-label={`Signed ${name}. Change your name`} onClick={onRename}>
+        {name}
+      </button>
+    </div>
+  </>
 );
 
-function Sheet({ seat, declined, hidden, landing, onOdds }: SheetProps) {
+function Sheet({ seat, declined, hidden, landing, onOdds, ...signer }: SheetProps) {
   const left = seat ? deal.remaining(seat) : slots;
   return (
     <aside className="paper" inert={hidden}>
-      <svg className="clip" width="18" height="40" viewBox="0 0 9 20" shapeRendering="crispEdges" aria-hidden="true">
-        <path d="M2 0H7V1H8V15H7V16H6V3H5V2H4V14H5V15H6V16H3V15H2Z" fill="#8E969A" />
-        <path d="M3 1H6V2H3ZM1 2H2V17H1ZM2 17H7V18H2ZM7 16H8V17H7Z" fill="#5B6266" />
-      </svg>
+      <Clip />
       <div className="head">
         <div className="px name">What’s still in.</div>
         <span className="px count">{left.length} IN PLAY</span>
@@ -299,7 +317,7 @@ function Sheet({ seat, declined, hidden, landing, onOdds }: SheetProps) {
           </>
         )}
       </div>
-      <Signed />
+      <Signed {...signer} />
     </aside>
   );
 }
@@ -330,6 +348,9 @@ export const EMPTY: deal.Seat = {
 };
 
 export interface TableProps {
+  /** The name the player signs with. */
+  name: string;
+  onRename: () => void;
   /** The cards are on the table already, so they are not dealt in. */
   laid?: boolean;
   lobby?: Lobby;
@@ -473,9 +494,9 @@ export function Table(props: TableProps) {
       {!alone && (
         <div className="dock">
           {duel ? (
-            <FinalSheet scene={scene} declined={declined} />
+            <FinalSheet scene={scene} declined={declined} name={props.name} onRename={props.onRename} />
           ) : (
-            <Sheet seat={seat} declined={declined} hidden={(beat === "call" && !looking) || beat === "sold"} landing={beat === "stock"} onOdds={props.onOdds} />
+            <Sheet name={props.name} onRename={props.onRename} seat={seat} declined={declined} hidden={(beat === "call" && !looking) || beat === "sold"} landing={beat === "stock"} onOdds={props.onOdds} />
           )}
           {over && <Result {...screen} />}
           {!lobby && <Chat {...screen} declined={declined} onLook={onLook} />}
@@ -768,7 +789,7 @@ function FinalTwo({ scene, busy, onOpen, children }: { scene: Scene; busy: boole
   );
 }
 
-function FinalSheet({ scene, declined }: { scene: Scene; declined: number[] }) {
+function FinalSheet({ scene, declined, ...signer }: Pick<TableProps, "name" | "onRename"> & { scene: Scene; declined: number[] }) {
   const { pair } = finalTwo(scene);
   return (
     <aside className="paper" inert={scene.beat === "won" || scene.beat === "left"}>
@@ -796,7 +817,7 @@ function FinalSheet({ scene, declined }: { scene: Scene; declined: number[] }) {
           </>
         )}
       </div>
-      <Signed />
+      <Signed {...signer} />
     </aside>
   );
 }

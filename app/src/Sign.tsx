@@ -34,7 +34,7 @@ export function Sign({ name: old, onSign }: { name?: string; onSign: (name: stri
   };
   const line = signed ? "Too late to back out now." : name ? `“${name}”... sure, I’ve heard worse.` : "New face. What do they call you?";
   return (
-    <Room beat="signing" lcd={!old && <div className="lcd">FIRST VISIT</div>}>
+    <Room beat="signing" popup={old !== undefined} lcd={!old && <div className="lcd">FIRST VISIT</div>}>
       <div className="says">
         <Mug size={44} />
         <div>

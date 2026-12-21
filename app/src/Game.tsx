@@ -85,11 +85,13 @@ interface RoomProps {
   beat: string;
   duel?: boolean;
   lcd: ReactNode;
+  /** Over another room, which has the sound switch already. */
+  popup?: boolean;
   children: ReactNode;
 }
 
 /** The card room around every screen: lamp, header, and the stage it all sits on. */
-export function Room({ beat, duel, lcd, children }: RoomProps) {
+export function Room({ beat, duel, lcd, popup, children }: RoomProps) {
   return (
     <div className="room" onPointerMove={lean}>
       <div className="haze" aria-hidden="true" />
@@ -103,7 +105,7 @@ export function Room({ beat, duel, lcd, children }: RoomProps) {
             <span className="emblem" aria-hidden="true" />
             <h1 className="px sh3">Wildcard</h1>
             {lcd}
-            <Music />
+            {!popup && <Music />}
           </header>
           <div className="columns">{children}</div>
         </div>

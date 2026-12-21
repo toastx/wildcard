@@ -1,6 +1,5 @@
 // Every sound in the game, and the one switch that silences them all.
-const VOLUME = 0.5;
-const clip = (url: URL) => Object.assign(new Audio(url.href), { volume: VOLUME });
+const clip = (url: URL) => new Audio(url.href);
 
 const EFFECTS = {
   entry: clip(new URL("./sounds/entry.m4a", import.meta.url)),

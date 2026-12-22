@@ -13,6 +13,8 @@
     "check:scene": "tsx scripts/check-scene.ts",
     "idl": "node scripts/idl.mjs",
     "setup": "tsx scripts/setup.ts",
+    "faucet": "tsx scripts/faucet.ts",
+    "check:faucet": "tsx scripts/check-faucet.ts",
     "e2e": "tsx scripts/e2e.ts"
   },
   "dependencies": {

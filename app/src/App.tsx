@@ -69,6 +69,8 @@ function Game() {
   const [now, setNow] = useState(Date.now());
   /** Sign for the key once the wallet connects and its seat is found. */
   const [wantKey, setWantKey] = useState(false);
+  /** The wallet has never held test USDC, so the faucet can fill it. */
+  const [fresh, setFresh] = useState(false);
   const busy = useRef(false);
 
   const bought = ledger?.roundsBought ?? 0;
@@ -105,6 +107,12 @@ function Game() {
       setVaultUsdc(balance.value.uiAmountString);
     }, (e) => setError(String(e)));
   }, [base, paid]);
+
+  useEffect(() => {
+    setFresh(false);
+    if (!player || !vault) return;
+    base.getAccountInfo(deal.ata(player, vault.usdcMint)).then((info) => setFresh(info === null), () => {});
+  }, [playerKey, vault, base]);
 
   // Find the player's seat: none, on base, or delegated to the ER the router names.
   useEffect(() => {
@@ -276,6 +284,14 @@ function Game() {
       }
     });
 
+  const claimFree = () =>
+    run("Counting out your chips...", async () => {
+      // app/api/faucet.ts holds the key and pays.
+      const res = await fetch("/api/faucet", { method: "POST", body: JSON.stringify({ player: playerKey }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "The faucet is not answering.");
+      setFresh(false);
+    });
+
   const answer = (takeDeal: boolean) =>
     run(takeDeal ? "Deal!" : "No deal.", () => sendOnEr(deal.answer(operator!.publicKey, player!, takeDeal)));
 
@@ -308,6 +324,9 @@ function Game() {
 
   function lobby(): { head: string; sub: string; action?: string; act?: () => void } {
     if (stage === "loading") return { head: "PICK YOUR BOX", sub: "Finding your seat..." };
+    if (stage === "buy" && fresh) {
+      return { head: "PICK YOUR BOX", sub: status || "New face? The house spots you 50 test USDC and some SOL, once.", action: "GET 50 FREE USDC", act: claimFree };
+    }
     return {
       head: "PICK YOUR BOX",
       sub: status || (pick === undefined ? "Pick your box." : `Box ${boxNo(pick)} is yours. Start when ready.`),
@@ -363,7 +382,7 @@ function Game() {
                   <div className="acts">
                     {action && (
                       <div>
-                        <button className="btn" disabled={busyNow || pick === undefined || !vault} onClick={act}>
+                        <button className="btn" disabled={busyNow || !vault || (act === play && pick === undefined)} onClick={act}>
                           {action}
                         </button>
                       </div>

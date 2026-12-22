@@ -31,6 +31,9 @@ const loadOperator = (player: PublicKey) => {
   return secret ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret))) : undefined;
 };
 
+/** app/api/faucet.ts, deployed on its own Vercel project. It holds the key and pays. */
+const FAUCET_URL = "https://wildcardap1.vercel.app/api/faucet";
+
 function Game() {
   const { connection: base } = useConnection();
   const wallet = useWallet();
@@ -286,8 +289,7 @@ function Game() {
 
   const claimFree = () =>
     run("Counting out your chips...", async () => {
-      // app/api/faucet.ts holds the key and pays.
-      const res = await fetch("/api/faucet", { method: "POST", body: JSON.stringify({ player: playerKey }) });
+      const res = await fetch(FAUCET_URL, { method: "POST", body: JSON.stringify({ player: playerKey }) });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "The faucet is not answering.");
       setFresh(false);
     });

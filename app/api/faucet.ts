@@ -46,26 +46,29 @@ export function faucetIxs(faucet: PublicKey, player: PublicKey): TransactionInst
   ];
 }
 
+// The game may be served from another domain. Its POST sends text/plain, so no preflight.
+const reply = (body: object, status = 200) => Response.json(body, { status, headers: { "access-control-allow-origin": "*" } });
+
 // ponytail: no rate limit, so a script with fresh addresses can drain the SOL. Add a per-IP limit (Vercel KV) if that happens.
 export async function POST(request: Request) {
   const secret = process.env.FAUCET_KEY;
-  if (!secret) return Response.json({ error: "The faucet is not set up." }, { status: 503 });
+  if (!secret) return reply({ error: "The faucet is not set up." }, 503);
   let player: PublicKey;
   try {
     player = new PublicKey((await request.json()).player);
   } catch {
-    return Response.json({ error: "That is not a wallet address." }, { status: 400 });
+    return reply({ error: "That is not a wallet address." }, 400);
   }
   const conn = new Connection(RPC, "confirmed");
   if (await conn.getAccountInfo(ata(player))) {
-    return Response.json({ error: "This wallet already has test USDC." }, { status: 409 });
+    return reply({ error: "This wallet already has test USDC." }, 409);
   }
   const faucet = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret)));
   try {
     const signature = await sendAndConfirmTransaction(conn, new Transaction().add(...faucetIxs(faucet.publicKey, player)), [faucet]);
-    return Response.json({ signature });
+    return reply({ signature });
   } catch (e) {
     console.error(e);
-    return Response.json({ error: "The faucet could not pay out. It may be empty." }, { status: 500 });
+    return reply({ error: "The faucet could not pay out. It may be empty." }, 500);
   }
 }

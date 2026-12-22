@@ -1,4 +1,5 @@
-// Where a player signs in: the name they pick goes on every payout sheet.
+// Where a player signs in: the name they pick goes on every payout sheet, and
+// their wallet signs for the key that plays without popups.
 import { useEffect, useState, type FormEvent } from "react";
 import { Clip, Mug, Room } from "./Game.tsx";
 import { still, useStage } from "./juice.ts";
@@ -18,11 +19,26 @@ export function useName() {
   return [name, sign] as const;
 }
 
-export function Sign({ name: old, onSign }: { name?: string; onSign: (name: string) => void }) {
+interface SignProps {
+  name?: string;
+  /** Over the table, to change the name only. */
+  popup?: boolean;
+  /** The wallet has signed for this seat's key. */
+  ready: boolean;
+  /** Connects a wallet if needed, then asks it to sign. */
+  onUnlock?: () => void;
+  onSign: (name: string) => void;
+}
+
+export function Sign({ name: old, popup, ready, onUnlock, onSign }: SignProps) {
   useStage();
   const [text, setText] = useState(old ?? "");
-  const [signed, setSigned] = useState(false);
+  const [step, setStep] = useState<"edit" | "wallet" | "ink">("edit");
+  const signed = step === "ink";
   const name = text.trim().replace(/\s+/g, " ");
+  useEffect(() => {
+    if (step === "wallet" && ready) setStep("ink");
+  }, [step, ready]);
   useEffect(() => {
     if (!signed) return;
     const id = setTimeout(onSign, still() ? 0 : INK_MS, name);
@@ -30,11 +46,19 @@ export function Sign({ name: old, onSign }: { name?: string; onSign: (name: stri
   }, [signed]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (name) setSigned(true);
+    if (!name) return;
+    setStep(ready ? "ink" : "wallet");
+    if (!ready) onUnlock?.();
   };
-  const line = signed ? "Too late to back out now." : name ? `“${name}”... sure, I’ve heard worse.` : "New face. What do they call you?";
+  const line = signed
+    ? "Too late to back out now."
+    : step === "wallet"
+      ? "Now your wallet signs too. It’s free."
+      : name
+        ? `“${name}”... sure, I’ve heard worse.`
+        : "New face. What do they call you?";
   return (
-    <Room beat="signing" popup={old !== undefined} lcd={!old && <div className="lcd">FIRST VISIT</div>}>
+    <Room beat="signing" popup={popup} lcd={!old && <div className="lcd">FIRST VISIT</div>}>
       <div className="says">
         <Mug size={44} />
         <div>
@@ -46,7 +70,7 @@ export function Sign({ name: old, onSign }: { name?: string; onSign: (name: stri
       </div>
       <form className="paper contract" onSubmit={submit}>
         <Clip />
-        <h2 className="px">{old ? "New name?" : "New at the table."}</h2>
+        <h2 className="px">{popup ? "New name?" : old ? "Back at the table." : "New at the table."}</h2>
         <p>Pick a name. It goes on every sheet you sign.</p>
         <label className="px" htmlFor="name">
           YOUR NAME AT THE TABLE
@@ -79,6 +103,8 @@ export function Rename({ name, setName, onClose }: { name: string; setName: (nam
     <dialog className="rename" aria-label="Change your name" ref={(d) => void (d && !d.open && d.showModal())} onClose={onClose}>
       <Sign
         name={name}
+        popup
+        ready
         onSign={(next) => {
           setName(next);
           onClose();

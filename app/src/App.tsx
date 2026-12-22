@@ -67,6 +67,8 @@ function Game() {
   const [busyNow, setBusyNow] = useState(false);
   const [settleFailed, setSettleFailed] = useState(false);
   const [now, setNow] = useState(Date.now());
+  /** Sign for the key once the wallet connects and its seat is found. */
+  const [wantKey, setWantKey] = useState(false);
   const busy = useRef(false);
 
   const bought = ledger?.roundsBought ?? 0;
@@ -230,10 +232,21 @@ function Game() {
     return key;
   }
 
+  useEffect(() => {
+    if (!wantKey || !loaded) return;
+    setWantKey(false);
+    void run("", async () => void (await unlock()));
+  }, [wantKey, loaded]);
+
+  const askKey = () => {
+    setWantKey(true);
+    if (!player) walletModal.setVisible(true);
+  };
+
   /** Buys a round if none is waiting, then starts it with the picked box. */
   const play = () =>
     run("", async () => {
-      const key = await unlock();
+      const key = operator!;
       let round = bought;
       if (stage === "buy") {
         setStatus("Approve 5 USDC in your wallet...");
@@ -294,16 +307,7 @@ function Game() {
       : "";
 
   function lobby(): { head: string; sub: string; action?: string; act?: () => void } {
-    if (!player) return { head: "PICK YOUR BOX", sub: "Connect a wallet to play.", action: "CONNECT WALLET", act: () => walletModal.setVisible(true) };
     if (stage === "loading") return { head: "PICK YOUR BOX", sub: "Finding your seat..." };
-    if (stage === "play" || stage === "paying") {
-      return {
-        head: "ROUND STILL OPEN",
-        sub: status || "Your round is still open. Unlock it on this device to continue.",
-        action: "UNLOCK",
-        act: () => run("", async () => void (await unlock())),
-      };
-    }
     return {
       head: "PICK YOUR BOX",
       sub: status || (pick === undefined ? "Pick your box." : `Box ${boxNo(pick)} is yours. Start when ready.`),
@@ -319,12 +323,22 @@ function Game() {
   if (firstHand === undefined) {
     return <Loading ready={!wallet.connecting && (!player || loaded || error !== "")} onDone={() => setFirstHand(hand)} />;
   }
-  if (!name) {
-    const onSign = (first: string) => {
-      setName(first);
-      setPaper("help");
+  // The sheet is signed by a name and by the wallet that plays under it.
+  if (!name || !operator) {
+    const onSign = (next: string) => {
+      if (!name) setPaper("help");
+      setName(next);
     };
-    return <Sign onSign={onSign} />;
+    return (
+      <>
+        <Sign name={name} ready={operator !== undefined} onUnlock={askKey} onSign={onSign} />
+        {error && (
+          <div className="pn err" role="alert">
+            {error}
+          </div>
+        )}
+      </>
+    );
   }
   return (
     <>
@@ -341,7 +355,7 @@ function Game() {
             : {
                 round: locked ? seat.round : stage === "start" ? bought : bought + 1,
                 mine: locked ? seat.playerBox : pick,
-                can: (i) => choosing && player !== null && !busyNow && i !== pick,
+                can: (i) => choosing && !busyNow && i !== pick,
                 onPick: setPick,
                 head,
                 sub,
@@ -349,23 +363,21 @@ function Game() {
                   <div className="acts">
                     {action && (
                       <div>
-                        <button className="btn" disabled={busyNow || (choosing && player !== null && (pick === undefined || !vault))} onClick={act}>
+                        <button className="btn" disabled={busyNow || pick === undefined || !vault} onClick={act}>
                           {action}
                         </button>
                       </div>
                     )}
-                    {player && (
-                      <p>
-                        {stage === "buy" && seatCost && <>{seatCost} </>}
-                        <button className="link" onClick={() => setPaper("rounds")}>
-                          My rounds
-                        </button>{" "}
-                        ·{" "}
-                        <button className="link" onClick={() => void wallet.disconnect()}>
-                          Disconnect {playerKey!.slice(0, 4)}…{playerKey!.slice(-4)}
-                        </button>
-                      </p>
-                    )}
+                    <p>
+                      {stage === "buy" && seatCost && <>{seatCost} </>}
+                      <button className="link" onClick={() => setPaper("rounds")}>
+                        My rounds
+                      </button>{" "}
+                      ·{" "}
+                      <button className="link" onClick={() => void wallet.disconnect()}>
+                        Disconnect {playerKey!.slice(0, 4)}…{playerKey!.slice(-4)}
+                      </button>
+                    </p>
                   </div>
                 ),
               }

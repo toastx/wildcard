@@ -89,7 +89,7 @@ function Demo() {
     }, 1200);
   };
   if (loading) return <Loading ready onDone={() => setLoading(false)} />;
-  if (!name) return <Sign onSign={setName} />;
+  if (!name) return <Sign ready onSign={setName} />;
   return (
     <>
       <Table

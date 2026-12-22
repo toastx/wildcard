@@ -15,12 +15,20 @@ const EFFECTS = {
 };
 export type Effect = keyof typeof EFFECTS;
 
+const music = clip(new URL("./sounds/music.m4a", import.meta.url));
+music.loop = true;
+music.volume = 0.5;
+const playMusic = () => void (on ? music.play().catch(() => {}) : music.pause());
+// Browsers start audio only after the player interacts, so the music waits for that.
+addEventListener("pointerdown", playMusic, { once: true });
+
 let on = localStorage.getItem("wildcard.music") !== "off";
 export const soundOn = () => on;
 
 export function setSound(next: boolean) {
   on = next;
   localStorage.setItem("wildcard.music", on ? "on" : "off");
+  playMusic();
 }
 
 export function play(effect: Effect) {
